@@ -1,0 +1,176 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إدارة الأدوية | PharmaMap</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px;font-family:Tahoma,Arial;background:linear-gradient(135deg,#dce2e8,#fff,#e8edf1);color:#293746}
+header,.panel{background:#fff;border:1px solid #d5dce3;border-radius:15px;padding:18px;margin-bottom:18px;box-shadow:0 5px 20px #0001}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1,h2{color:#987019}
+input,textarea,select{width:100%;padding:11px;margin:6px 0 12px;border:1px solid #ccd3da;border-radius:8px;font:inherit}
+textarea{min-height:75px}
+button{padding:10px 16px;border:0;border-radius:9px;cursor:pointer;font-weight:bold;margin:3px}
+.gold{background:linear-gradient(120deg,#a87912,#ffe58b,#c39324);color:#493400}
+.gray{background:#e5e9ed;color:#354454}
+.red{background:#f8dddd;color:#a22}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.wide{grid-column:1/-1}
+.tablewrap{overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:650px}
+th,td{padding:12px;border-bottom:1px solid #ddd;text-align:right}
+th{background:#edf0f3}
+#message{padding:10px;color:#89620c}
+@media(max-width:600px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}}
+</style>
+</head>
+<body>
+<header>
+<h2>✦ PharmaMap | إدارة الأدوية</h2>
+<button class="gold" onclick="location.href='/admin'">العودة للأدمن</button>
+</header>
+
+<section class="panel">
+<h2 id="formTitle">إضافة دواء جديد</h2>
+<form id="drugForm">
+<input type="hidden" id="drugId">
+<div class="grid">
+<div>اسم الدواء<input id="name" required></div>
+<div>الاسم بالعربية<input id="arabic"></div>
+<div>المادة الفعالة<input id="active" required></div>
+<div>التصنيف<input id="category"></div>
+<div>الفئة الدوائية<input id="class"></div>
+<div>حالة الصرف<input id="status" list="statusList" placeholder="OTC أو Rx">
+<datalist id="statusList"><option value="OTC"><option value="Rx"><option value="OTC/Rx"><option value="Rx (مراقب)"><option value="OTC/مكمل"></datalist></div>
+<div class="wide">الاستخدامات<textarea id="uses"></textarea></div>
+<div class="wide">طريقة الاستخدام<textarea id="how"></textarea></div>
+<div class="wide">التحذيرات<textarea id="warnings"></textarea></div>
+<div class="wide">التداخلات الدوائية<textarea id="interactions"></textarea></div>
+<div class="wide">الأسماء التجارية<textarea id="brands"></textarea></div>
+</div>
+<button class="gold" type="submit" id="saveBtn">حفظ الدواء</button>
+<button class="gray" type="button" onclick="resetForm()">تفريغ الحقول</button>
+<div id="message"></div>
+</form>
+</section>
+
+<section class="panel">
+<h2>قاعدة الأدوية</h2>
+<input id="search" placeholder="ابحث باسم الدواء أو المادة الفعالة أو التصنيف">
+<div class="tablewrap">
+<table>
+<thead><tr><th>الدواء</th><th>المادة الفعالة</th><th>التصنيف</th><th>الإجراءات</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+const keys=['name','arabic','active','category','class','uses','how','warnings','interactions','brands','status'];
+let drugs=[];
+
+async function request(url,body){
+ const r=await fetch(url,body?{
+  method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(body)
+ }:{});
+ const data=await r.json();
+ if(r.status===401){location.href='/admin';throw Error('سجّل دخول الأدمن مرة أخرى')}
+ return {ok:r.ok,data};
+}
+
+function message(t,error=false){
+ $('message').textContent=t;
+ $('message').style.color=error?'#b22':'#89620c';
+}
+
+function render(){
+ const q=$('search').value.toLowerCase().trim();
+ const list=drugs.filter(d=>
+  [d.name,d.arabic,d.active,d.category,d.class,d.brands]
+  .join(' ').toLowerCase().includes(q)
+ );
+ $('rows').innerHTML=list.map(d=>`
+ <tr>
+ <td>${escapeHtml(d.name)}</td>
+ <td>${escapeHtml(d.active)}</td>
+ <td>${escapeHtml(d.category||'-')}</td>
+ <td>
+ <button class="gold" data-edit="${d.id}">تعديل</button>
+ <button class="red" data-delete="${d.id}">حذف</button>
+ </td>
+ </tr>`).join('')||'<tr><td colspan="4">لا توجد نتائج</td></tr>';
+}
+
+function escapeHtml(v){
+ return String(v??'').replace(/[&<>"']/g,c=>({
+ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+ })[c]);
+}
+
+async function load(){
+ try{
+  const r=await request('/api/admin/drugs');
+  if(!r.ok)throw Error(r.data.error||'فشل تحميل الأدوية');
+  drugs=r.data.drugs||[];
+  render();
+ }catch(e){message(e.message,true)}
+}
+
+function resetForm(){
+ $('drugForm').reset();
+ $('drugId').value='';
+ $('formTitle').textContent='إضافة دواء جديد';
+ $('saveBtn').textContent='حفظ الدواء';
+}
+
+$('drugForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const drug={id:$('drugId').value};
+ keys.forEach(k=>drug[k]=$(k).value.trim());
+ try{
+  $('saveBtn').disabled=true;
+  const r=await request('/api/admin/drugs/save',{drug});
+  if(!r.ok)throw Error(r.data.error||'فشل الحفظ');
+  message('تم حفظ الدواء بنجاح');
+  resetForm();
+  await load();
+ }catch(e){message(e.message,true)}
+ finally{$('saveBtn').disabled=false}
+});
+
+$('rows').addEventListener('click',async e=>{
+ const edit=e.target.closest('[data-edit]');
+ if(edit){
+  const d=drugs.find(x=>x.id===edit.dataset.edit);
+  if(!d)return;
+  $('drugId').value=d.id;
+  keys.forEach(k=>$(k).value=d[k]??'');
+  $('formTitle').textContent='تعديل الدواء: '+d.name;
+  $('saveBtn').textContent='حفظ التعديلات';
+  window.scrollTo({top:0,behavior:'smooth'});
+  return;
+ }
+ const del=e.target.closest('[data-delete]');
+ if(del){
+  const d=drugs.find(x=>x.id===del.dataset.delete);
+  if(!d||!confirm('هل تريد حذف '+d.name+'؟'))return;
+  try{
+   const r=await request('/api/admin/drugs/delete',{id:d.id});
+   if(!r.ok)throw Error(r.data.error||'فشل الحذف');
+   message('تم حذف الدواء');
+   await load();
+  }catch(e){message(e.message,true)}
+ }
+});
+
+$('search').addEventListener('input',render);
+load();
+</script>
+</body>
+</html>

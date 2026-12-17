@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم PharmaMap</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --navy:#12366b;--ink:#0b1d3a;--gold:#d8ad52;--bg:#f4f7fc;--card:#fff;
+  --line:#e5eaf2;--red:#c0392b;--green:#16845b;--text:#17243b;--muted:#718096;
+  --shadow:0 12px 32px rgba(20,43,82,.07);--radius:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:Cairo,Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.65}
+button,input,textarea{font-family:inherit}
+button{cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,background .18s ease}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid rgba(216,173,82,.55);outline-offset:2px}
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;position:relative;overflow:hidden;background:radial-gradient(circle at 15% 15%,rgba(53,104,171,.45),transparent 32%),radial-gradient(circle at 85% 85%,rgba(216,173,82,.18),transparent 28%),linear-gradient(135deg,#081a35,#12366b 58%,#0b2347)}
+#login:before,#login:after{content:"";position:absolute;border:1px solid rgba(255,255,255,.09);border-radius:50%;pointer-events:none}
+#login:before{width:460px;height:460px;top:-250px;right:-130px}
+#login:after{width:560px;height:560px;bottom:-360px;left:-180px}
+#login form,#adminResetBox{position:relative;z-index:1;background:rgba(255,255,255,.97);padding:36px;width:min(420px,94vw);border:1px solid rgba(255,255,255,.65);border-radius:24px;box-shadow:0 28px 80px rgba(0,0,0,.24);backdrop-filter:blur(12px)}
+#login h1{margin:0 0 6px;color:var(--navy);font-size:25px;font-weight:800;letter-spacing:-.4px}
+#login p{margin:0 0 24px;color:var(--muted);font-size:14px}
+input,textarea{width:100%;padding:13px 15px;border:1px solid #dce3ee;border-radius:12px;background:#fbfcff;color:var(--text);font-size:14px;transition:border-color .18s,box-shadow .18s,background .18s}
+input:focus,textarea:focus{border-color:#6d91c6;box-shadow:0 0 0 4px rgba(32,82,145,.09);background:#fff;outline:none}
+input::placeholder,textarea::placeholder{color:#9aa6b8}
+.btn{background:linear-gradient(135deg,var(--navy),#24518c);color:#fff;border:0;padding:12px 18px;border-radius:12px;font-weight:700;font-size:14px;width:100%;margin-top:14px;box-shadow:0 7px 16px rgba(18,54,107,.16)}
+.btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px rgba(18,54,107,.22)}
+.btn:active{transform:translateY(0)}
+.btn:disabled{opacity:.6;cursor:not-allowed;transform:none}
+.err{color:var(--red);min-height:22px;margin-top:9px;font-size:13px}
+#app{display:none;min-height:100vh}
+header{position:sticky;top:0;z-index:10;background:rgba(9,29,59,.96);color:#fff;padding:15px clamp(16px,4vw,48px);display:flex;justify-content:space-between;align-items:center;box-shadow:0 5px 22px rgba(8,26,53,.15);backdrop-filter:blur(12px)}
+header b{color:#f0ce7c;font-size:21px;font-weight:800;letter-spacing:.2px}
+header button{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.22);padding:8px 18px;border-radius:10px;font-weight:600}
+header button:hover{background:rgba(255,255,255,.16)}
+main{max-width:1240px;margin:0 auto;padding:30px clamp(14px,3vw,30px) 54px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin-bottom:22px}
+.stat{position:relative;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow);transition:transform .2s,box-shadow .2s}
+.stat:hover{transform:translateY(-3px);box-shadow:0 17px 36px rgba(20,43,82,.1)}
+.stat:after{content:"";position:absolute;width:82px;height:82px;border-radius:50%;background:rgba(216,173,82,.10);left:-25px;bottom:-38px}
+.stat span{display:block;color:var(--muted);font-size:13px;font-weight:600;margin-bottom:7px}
+.stat strong{display:block;font-size:32px;line-height:1.2;color:var(--navy);font-weight:800;font-variant-numeric:tabular-nums}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:20px;box-shadow:var(--shadow)}
+.bar{display:flex;gap:14px;margin-bottom:18px;align-items:center;flex-wrap:wrap}
+.bar h2{margin:0;font-size:18px;flex:1;color:#172f54;font-weight:800}
+.bar input{max-width:300px}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:13px}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;min-width:650px}
+th,td{padding:13px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:#63728a;font-weight:800;background:#f7f9fd;font-size:12px}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:#f9fbff}
+.tag{display:inline-flex;align-items:center;padding:4px 11px;border-radius:30px;font-size:11px;font-weight:800}
+.ok{background:#e3f5ec;color:var(--green)}.wait{background:#fff4d9;color:#8a6410}.bad{background:#ffebe8;color:var(--red)}
+.act button{border:1px solid #dce3ee;background:#fff;color:#40516b;border-radius:8px;padding:6px 10px;margin:2px;font-size:12px;font-weight:600}
+.act button:hover{background:#f1f5fb;border-color:#b9c8dc}
+.act .del{color:var(--red);border-color:#f0c9c4;background:#fffafa}
+.act .del:hover{background:#fff0ee}
+dialog{width:min(680px,94vw);border:1px solid var(--line);border-radius:20px;padding:22px;font-family:inherit;box-shadow:0 25px 70px rgba(8,26,53,.25)}
+dialog::backdrop{background:rgba(8,24,49,.62);backdrop-filter:blur(3px)}
+.msg{padding:11px 14px;border-radius:13px;margin:8px 0;white-space:pre-wrap;font-size:13px;line-height:1.7}
+.msg.user{background:#eaf1fc;margin-right:30px}.msg.assistant{background:#f1f4f8;margin-left:30px}
+.reason{font-size:11px;color:var(--muted);margin-top:4px;white-space:normal;max-width:220px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:30;background:#102b53;color:#fff;padding:12px 20px;border:1px solid rgba(255,255,255,.12);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.2);display:none;font-size:13px}
+#adminResetBox{display:none}
+#adminResetBox h2{margin:0 0 8px;color:var(--navy);font-size:22px;font-weight:800}
+#forgotAdminLink{display:block;margin:16px auto 0;padding:5px 8px;border:0;background:none;color:var(--navy);text-decoration:none;font-size:13px;font-weight:700}
+#forgotAdminLink:hover{text-decoration:underline;color:#b1842f}
+label{display:block;color:#43536c;font-size:13px;font-weight:700;margin:12px 0 6px}
+#broadcastPanel p{color:var(--muted)!important;line-height:1.8}
+#overviewMessage{margin-top:12px!important;color:var(--muted)!important}
+@media(max-width:700px){
+  header{padding:13px 16px}header b{font-size:17px}main{padding:20px 12px 36px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:16px}.stat strong{font-size:27px}.stat span{font-size:12px}.panel{padding:16px;border-radius:15px}.bar{align-items:stretch}.bar h2{width:100%;flex:auto}.bar input{max-width:none;width:100%}.bar .btn{width:100%!important}#login form,#adminResetBox{padding:28px 22px;border-radius:20px}
+}
+@media(max-width:380px){.stats{grid-template-columns:1fr}header b{font-size:15px}header button{padding:7px 12px}}
+
+/* ===== PharmaMap metallic silver / green / blue / gold / red theme ===== */
+:root{
+  --navy:#087b69;
+  --ink:#102d48;
+  --gold:#d5a928;
+  --bg:#dfe5eb;
+  --card:#f8fafc;
+  --line:#c4ced8;
+  --red:#c62838;
+  --green:#07845f;
+  --text:#172b3b;
+  --muted:#637486;
+  --shadow:0 14px 34px rgba(29,52,72,.13);
+  --radius:18px;
+}
+body{
+  background:linear-gradient(145deg,#d5dce3 0%,#f1f4f7 42%,#dce3e9 100%);
+  color:var(--text);
+}
+#login{
+  background:
+    radial-gradient(circle at 15% 15%,rgba(18,145,119,.34),transparent 33%),
+    radial-gradient(circle at 85% 85%,rgba(45,112,177,.34),transparent 30%),
+    linear-gradient(135deg,#102c43 0%,#087b69 48%,#174e83 100%);
+}
+#login form,#adminResetBox{
+  background:linear-gradient(145deg,rgba(255,255,255,.98),rgba(222,230,237,.97));
+  border:1px solid rgba(255,255,255,.95);
+  box-shadow:0 28px 80px rgba(4,24,40,.32),inset 0 1px 0 #fff;
+}
+#login h1,#adminResetBox h2{color:#087b69}
+#login p{color:#627487}
+input,textarea{
+  background:linear-gradient(180deg,#fff,#edf1f5);
+  border-color:#bdc9d4;
+  box-shadow:inset 0 1px 3px rgba(24,47,67,.06);
+}
+input:focus,textarea:focus{
+  border-color:#0b9678;
+  box-shadow:0 0 0 4px rgba(8,132,95,.12);
+}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline-color:rgba(213,169,40,.8)}
+.btn{
+  background:linear-gradient(115deg,#087b69 0%,#0a9b70 48%,#1767a5 100%);
+  box-shadow:0 8px 18px rgba(7,111,103,.22),inset 0 1px 0 rgba(255,255,255,.22);
+}
+.btn:hover{box-shadow:0 12px 24px rgba(7,111,103,.3)}
+header{
+  background:linear-gradient(105deg,#102d48 0%,#087b69 58%,#175c91 100%);
+  border-bottom:1px solid rgba(255,255,255,.24);
+}
+header b{color:#f1cf69;text-shadow:0 1px 8px rgba(213,169,40,.2)}
+header button{border-color:rgba(255,255,255,.4);background:linear-gradient(135deg,rgba(255,255,255,.14),rgba(255,255,255,.04))}
+.stat,.panel{
+  background:linear-gradient(145deg,#ffffff 0%,#f1f4f7 58%,#e3e9ee 100%);
+  border:1px solid #c5d0d9;
+  box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.95);
+}
+.stat:after{background:radial-gradient(circle,rgba(213,169,40,.2),rgba(213,169,40,0))}
+.stat strong{color:#087b69}
+.stat:nth-child(2) strong{color:#1767a5}
+.stat:nth-child(3) strong{color:#bd9020}
+.stat:nth-child(4) strong{color:#c62838}
+.bar h2{color:#087b69}
+th{color:#31536b;background:linear-gradient(180deg,#e8edf2,#dce4eb)}
+th,td{border-bottom-color:#cbd5de}
+tbody tr:hover{background:#eaf3f3}
+.wrap{border-color:#c5d0d9}
+.tag{border:1px solid transparent}
+.ok{background:linear-gradient(135deg,#d9f4e8,#bce8d5);color:#08734f;border-color:#a6d9c4}
+.wait{background:linear-gradient(135deg,#fff5d9,#f5e6b5);color:#8a6410;border-color:#e9d69b}
+.bad{background:linear-gradient(135deg,#ffe5e5,#f7caca);color:#b51f32;border-color:#eab0b5}
+.act button{background:linear-gradient(145deg,#fff,#e8edf2);border-color:#c4ced8;color:#24506a;box-shadow:0 2px 5px rgba(25,50,70,.06)}
+.act button:hover{background:linear-gradient(145deg,#e3f2ef,#d9e8f2);border-color:#8bbcaf}
+.act .del{color:#bd2034;border-color:#e4aeb5;background:linear-gradient(145deg,#fff,#f9e6e8)}
+.act .del:hover{background:#f9dadd}
+.msg.user{background:linear-gradient(135deg,#dcecfb,#cce3f3);border:1px solid #b8d2e6}
+.msg.assistant{background:linear-gradient(135deg,#e4f3ed,#d4e9e0);border:1px solid #c0ded1}
+.toast{background:linear-gradient(110deg,#102d48,#087b69);border:1px solid rgba(241,207,105,.55)}
+#forgotAdminLink{color:#a27a12}
+#forgotAdminLink:hover{color:#c62838}
+label{color:#31536b}
+.err{color:#c62838}
+#overviewMessage{color:#526b7e!important}
+
+
+.password-field{position:relative;width:100%}.password-field input{padding-left:52px}.pw-toggle{position:absolute;left:7px;top:50%;transform:translateY(-50%);border:1px solid #c4ced8;background:linear-gradient(145deg,#fff,#e8edf2);color:#1767a5;border-radius:9px;padding:5px 9px;font-size:15px;line-height:1.2}.pw-toggle:hover{background:#e3f2ef}
+#activityCount:focus-visible{outline:3px solid rgba(213,169,40,.8);outline-offset:4px;border-radius:5px}
+#eventsDlg{max-height:85vh;overflow:auto}
+#eventsDlg td{white-space:normal;min-width:110px}
+
+
+.gold-shine{
+  position:relative;overflow:hidden;color:#513700!important;font-weight:900!important;
+  border:1px solid #fff1b0!important;border-radius:12px!important;
+  background:linear-gradient(115deg,#8b6410 0%,#f7dc78 16%,#fff6c8 28%,#d5a52c 43%,#fff0a2 57%,#b77b08 73%,#ffe99a 88%,#a56b05 100%)!important;
+  box-shadow:0 0 8px rgba(255,220,105,.9),0 0 20px rgba(231,179,43,.65),inset 0 2px 2px rgba(255,255,255,.9),inset 0 -3px 5px rgba(106,66,0,.3)!important;
+  text-shadow:0 1px 0 rgba(255,255,255,.75);animation:goldPulse 2.4s ease-in-out infinite;
+}
+.gold-shine:after{content:"";position:absolute;top:-60%;left:-45%;width:35%;height:220%;transform:rotate(25deg);background:linear-gradient(90deg,transparent,rgba(255,255,255,.9),transparent);animation:goldSweep 3s ease-in-out infinite}
+.gold-shine:hover{transform:translateY(-2px) scale(1.02)!important;box-shadow:0 0 12px #ffe58a,0 0 28px rgba(231,179,43,.8),inset 0 2px 2px #fff!important}
+@keyframes goldSweep{0%,35%{left:-55%}75%,100%{left:130%}}
+@keyframes goldPulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.16)}}
+
+</style>
+</head>
+<body>
+
+<div id="login">
+
+  <form id="loginForm">
+    <h1>لوحة تحكم PharmaMap</h1>
+    <p>للمسؤول فقط</p>
+
+    <div class="password-field"><input id="pw" type="password"
+      placeholder="كلمة سر الأدمن"
+      autocomplete="current-password" required><button class="pw-toggle" type="button" data-target="pw" aria-label="إظهار كلمة المرور">👁</button></div>
+
+    <div class="err" id="loginErr"></div>
+
+    <button class="btn" type="submit">دخول</button>
+
+    <button id="forgotAdminLink" type="button">
+      نسيت كلمة المرور؟
+    </button>
+  </form>
+
+  <div id="adminResetBox">
+
+    <h2>استعادة كلمة المرور</h2>
+    <p>هنرسل كود التحقق إلى إيميل الأدمن.</p>
+
+    <button class="btn" id="sendAdminCode" type="button">
+      إرسال كود التحقق
+    </button>
+
+    <form id="adminResetForm">
+
+      <input id="adminResetCode"
+        type="text"
+        inputmode="numeric"
+        maxlength="6"
+        placeholder="كود التحقق المكوّن من 6 أرقام"
+        required
+        style="margin-top:14px">
+
+      <div class="password-field" style="margin-top:10px"><input id="adminNewPassword"
+        type="password"
+        placeholder="كلمة المرور الجديدة"
+        minlength="8"
+        maxlength="100"
+        autocomplete="new-password"
+        required><button class="pw-toggle" type="button" data-target="adminNewPassword" aria-label="إظهار كلمة المرور">👁</button></div>
+
+      <div class="password-field" style="margin-top:10px"><input id="adminConfirmPassword"
+        type="password"
+        placeholder="تأكيد كلمة المرور الجديدة"
+        minlength="8"
+        maxlength="100"
+        autocomplete="new-password"
+        required><button class="pw-toggle" type="button" data-target="adminConfirmPassword" aria-label="إظهار كلمة المرور">👁</button></div>
+
+      <div class="err" id="adminResetMsg"></div>
+
+      <button class="btn" type="submit">
+        تغيير كلمة المرور
+      </button>
+
+    </form>
+
+    <button class="btn" id="backToAdminLogin"
+      type="button"
+      style="background:#667;margin-top:10px">
+      الرجوع لتسجيل الدخول
+    </button>
+
+  </div>
+
+</div>
+
+<div id="app">
+  <header><b>PharmaMap · الأدمن</b><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button id="manageDrugs" class="gold-shine" type="button" onclick="location.href='/admin-drugs.html'">✦ تعديل الأدوية</button><button id="logout">خروج</button></div></header>
+  <main>
+    <div class="stats">
+      <div class="stat"><span>كل المستخدمين</span><strong id="sTotal">0</strong></div>
+      <div class="stat"><span>مؤكَّدين</span><strong id="sVer">0</strong></div>
+      <div class="stat"><span>مستنيين التأكيد</span><strong id="sWait">0</strong></div>
+      <div class="stat"><span>محظورين</span><strong id="sBan">0</strong></div>
+    </div>
+    <div class="panel">
+      <div class="bar">
+        <h2>المستخدمين</h2>
+        <input id="q" placeholder="ابحث بالاسم أو الإيميل">
+      </div>
+      <div class="bar" style="margin-top:-5px">
+        <span id="selectedUsersCount" style="font-size:13px;color:var(--muted)">لم يتم تحديد أي مستخدم</span>
+        <button class="btn" id="sendSelected" type="button" style="width:auto;margin:0">إرسال للمحدد</button>
+      </div>
+      <div class="wrap">
+        <table>
+          <thead><tr><th><label style="margin:0"><input id="selectAllUsers" type="checkbox" style="width:auto"> تحديد الكل</label></th><th>الاسم</th><th>الإيميل / التليفون</th><th>الحالة</th><th>تاريخ التسجيل</th><th>إجراءات</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel" id="overviewPanel" style="margin-bottom:20px">
+  <div class="bar">
+    <h2>حالة المنصة والخدمات</h2>
+    <button class="btn" id="overviewRefresh"
+      style="width:auto;margin:0">تحديث الحالة</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <span>Gemini AI</span>
+      <strong id="serviceGemini">...</strong>
+    </div>
+
+    <div class="stat">
+      <span>Brevo للبريد</span>
+      <strong id="serviceBrevo">...</strong>
+    </div>
+
+    <div class="stat">
+      <span>Gmail للتأكيد</span>
+      <strong id="serviceGmail">...</strong>
+    </div>
+
+    <div class="stat">
+      <span>إجمالي الأحداث المسجلة</span>
+      <strong id="activityCount" role="button" tabindex="0" title="اضغط لعرض سجل الأحداث" style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted">...</strong>
+    </div>
+  </div>
+
+  <div id="overviewMessage"
+    style="font-size:13px;color:#667"></div>
+</div>
+<div class="panel" id="broadcastPanel" style="margin-top:20px">
+
+  <div class="bar">
+    <h2>إرسال رسالة بريدية للمستخدمين</h2>
+  </div>
+
+  <p style="color:#667;font-size:13px">
+    تقدر تختار مستخدمًا واحدًا أو مجموعة من الجدول، أو ترسل لكل المستخدمين المؤهلين. الإرسال للحسابات التي أكدت بريدها الإلكتروني وغير المحظورة فقط.
+  </p>
+
+  <label>عنوان الرسالة</label>
+  <input
+    id="broadcastSubject"
+    maxlength="120"
+    placeholder="مثال: تحديث جديد في PharmaMap"
+  >
+
+  <label style="display:block;margin-top:14px">
+    محتوى الرسالة
+  </label>
+
+  <textarea
+    id="broadcastMessage"
+    maxlength="5000"
+    rows="7"
+    placeholder="اكتب رسالتك هنا..."
+    style="
+      width:100%;
+      padding:12px;
+      border:1px solid var(--line);
+      border-radius:8px;
+      font-family:inherit;
+      font-size:15px;
+      resize:vertical;
+      margin-top:7px;
+    "
+  ></textarea>
+
+  <div class="bar" style="margin-top:12px;margin-bottom:0">
+    <button class="btn" id="sendBroadcast" type="button" style="margin:0">إرسال لجميع المستخدمين</button>
+    <button class="btn" id="sendSelectedFromComposer" type="button" style="margin:0;background:linear-gradient(115deg,#1767a5,#087b69)">إرسال للمحدد من الجدول</button>
+  </div>
+
+  <div
+    id="broadcastResult"
+    style="margin-top:12px;font-size:14px"
+  ></div>
+
+</div>
+<div class="panel" id="drugsPanel" style="display:none">
+  <div class="bar">
+    <h2 id="drFormTitle">إضافة دواء جديد</h2>
+    <button class="btn" id="drClose" type="button" style="width:auto;margin:0">إغلاق</button>
+  </div>
+  <form id="drForm">
+    <input type="hidden" id="drId">
+    <label>اسم الدواء</label><input id="dr_name" required>
+    <label>الاسم بالعربية</label><input id="dr_arabic">
+    <label>المادة الفعالة</label><input id="dr_active" required>
+    <label>التصنيف</label><input id="dr_category">
+    <label>الفئة الدوائية</label><input id="dr_class">
+    <label>حالة الصرف</label><input id="dr_status" placeholder="OTC أو Rx">
+    <label>الاستخدامات</label><textarea id="dr_uses" rows="2"></textarea>
+    <label>طريقة العمل</label><textarea id="dr_how" rows="2"></textarea>
+    <label>التحذيرات</label><textarea id="dr_warnings" rows="2"></textarea>
+    <label>التداخلات</label><textarea id="dr_interactions" rows="2"></textarea>
+    <label>الأسماء التجارية</label><textarea id="dr_brands" rows="2"></textarea>
+    <div class="bar" style="margin-top:12px;margin-bottom:0">
+      <button class="btn" type="submit" id="drSave" style="margin:0;width:auto">حفظ الدواء</button>
+      <button class="btn" type="button" id="drReset" style="margin:0;width:auto;background:#667">تفريغ</button>
+    </div>
+    <div class="err" id="drMsg"></div>
+  </form>
+  <hr style="margin:20px 0;border:0;border-top:1px solid var(--line)">
+  <div class="bar"><h2>قاعدة الأدوية</h2><input id="drSearch" placeholder="ابحث بالاسم أو المادة الفعالة"></div>
+  <div class="wrap" style="max-height:480px;overflow:auto">
+    <table>
+      <thead><tr><th>الدواء</th><th>المادة الفعالة</th><th>التصنيف</th><th>إجراءات</th></tr></thead>
+      <tbody id="drRows"></tbody>
+    </table>
+  </div>
+</div>
+    <div class="panel" style="margin-top:20px">
+      <div class="bar"><h2>🔑 أكواد تفعيل أصحاب الصيدليات</h2><button class="btn" style="width:auto;margin:0" id="ownerRefresh">تحديث</button></div>
+      <p style="color:var(--muted);margin:0 0 10px">كل حساب صاحب صيدلية جديد بيظهر هنا بكود عشوائي. ادّي الكود لصاحب الصيدلية وهو يكتبه في الموقع.</p>
+      <div class="wrap"><table><thead><tr><th>الاسم</th><th>الإيميل</th><th>الإيميل مؤكد؟</th><th>الكود</th><th>إجراءات</th></tr></thead><tbody id="ownerRows"></tbody></table></div>
+    </div>
+    <div class="panel" style="margin-top:20px">
+      <div class="bar"><h2>سجل النشاط</h2><button class="btn" style="width:auto;margin:0" id="logRefresh">تحديث</button><button class="btn" style="width:auto;margin:0;background:linear-gradient(120deg,#c62838,#9f1828)" id="logClear">حذف السجل</button></div>
+      <div class="wrap">
+        <table>
+          <thead><tr><th>الوقت</th><th>الحدث</th><th>المستخدم</th><th>تفاصيل</th></tr></thead>
+          <tbody id="logRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+<dialog id="eventsDlg">
+  <div class="bar"><h2>كل الأحداث المسجلة</h2><button id="eventsClose" class="btn" style="width:auto;margin:0">إغلاق</button></div>
+  <div class="wrap"><table style="min-width:560px"><thead><tr><th>الوقت</th><th>الحدث</th><th>المستخدم</th><th>التفاصيل</th></tr></thead><tbody id="eventsRows"></tbody></table></div>
+</dialog>
+<dialog id="chatDlg">
+  <div class="bar"><h2 id="chatTitle"></h2><button id="chatClose" class="btn" style="width:auto;margin:0">إغلاق</button></div>
+  <div id="chatBody"></div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let users = [];
+const selectedUserIds = new Set();
+function eligibleForEmail(u) { return !!(u && u.verified && !u.banned && String(u.contact || "").includes("@")); }
+function updateSelectionUI() {
+  const eligible = users.filter(eligibleForEmail);
+  const count = eligible.filter(u => selectedUserIds.has(u.id)).length;
+  const el = $("selectedUsersCount"); if (el) el.textContent = count ? `تم تحديد ${count} مستخدم` : "لم يتم تحديد أي مستخدم";
+  const all = $("selectAllUsers"); if (all) { all.checked = eligible.length > 0 && count === eligible.length; all.indeterminate = count > 0 && count < eligible.length; }
+}
+
+async function api(path, body) {
+  const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opt);
+  let data = {}; try { data = await r.json(); } catch {}
+  return { ok: r.ok, status: r.status, data };
+}
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 2600);
+}
+function show(loggedIn) {
+  $('login').style.display = loggedIn ? 'none' : 'flex';
+  $('app').style.display = loggedIn ? 'block' : 'none';
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function loadOwnerReqs() {
+  const r = await api('/api/admin/owner-requests');
+  if (!r.ok) return;
+  $('ownerRows').innerHTML = (r.data.requests || []).map(x => `<tr><td>${esc(x.name)}</td><td dir="ltr">${esc(x.contact)}</td><td>${x.verified ? '✅' : '⏳'}</td>
+    <td><code dir="ltr" style="font-size:18px;font-weight:700;letter-spacing:2px">${esc(x.code)}</code></td>
+    <td><button class="btn" style="width:auto;margin:0" data-copy="${esc(x.code)}">نسخ</button> <button class="btn" style="width:auto;margin:0;background:#667" data-regen="${esc(x.id)}">كود جديد</button></td></tr>`).join('') || '<tr><td colspan="5">لا توجد طلبات معلّقة.</td></tr>';
+}
+document.addEventListener('click', async e => {
+  const c = e.target.closest('[data-copy]'), g = e.target.closest('[data-regen]');
+  if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); toast('تم نسخ الكود'); } catch { toast(c.dataset.copy); } }
+  if (g) { const r = await api('/api/admin/owner-requests/regen', { id: g.dataset.regen }); toast(r.ok ? 'تم توليد كود جديد' : (r.data.error || 'فشل')); loadOwnerReqs(); }
+  if (e.target.id === 'ownerRefresh') loadOwnerReqs();
+});
+async function load() {
+  const r = await api('/api/admin/users');
+  if (r.status === 401) { show(false); return; }
+  users = r.data.users || [];
+  show(true);
+render();
+loadLogs();
+loadOwnerReqs();
+loadOverview();
+}
+function render() {
+  const q = $('q').value.trim().toLowerCase();
+  const list = users.filter(u => !q || (u.name + ' ' + u.contact).toLowerCase().includes(q));
+  $('sTotal').textContent = users.length;
+  $('sVer').textContent = users.filter(u => u.verified && !u.banned).length;
+  $('sWait').textContent = users.filter(u => !u.verified).length;
+  $('sBan').textContent = users.filter(u => u.banned).length;
+  $('rows').innerHTML = list.length ? list.map(u => `
+    <tr>
+      <td><input class="user-select" type="checkbox" data-id="${esc(u.id)}" ${selectedUserIds.has(u.id) ? 'checked' : ''} ${eligibleForEmail(u) ? '' : 'disabled'} aria-label="تحديد ${esc(u.name)}" style="width:auto"></td>
+      <td>${esc(u.name)}</td>
+      <td dir="ltr" style="text-align:right">${esc(u.contact)}</td>
+      <td>${u.banned ? '<span class="tag bad">محظور</span><div class="reason">' + esc(u.banReason || 'من غير سبب') + '</div>' : u.verified ? '<span class="tag ok">مؤكَّد</span>' : '<span class="tag wait">مستني التأكيد</span>'}</td>
+      <td>${u.createdAt ? new Date(u.createdAt).toLocaleDateString('ar-EG') : '-'}</td>
+      <td class="act">
+        ${u.verified ? '' : `<button data-a="verify" data-id="${u.id}">تأكيد يدوي</button>`}
+        <button data-a="${u.banned ? 'unban' : 'ban'}" data-id="${u.id}">${u.banned ? 'فك الحظر' : 'حظر'}</button>
+        <button data-a="chat" data-id="${u.id}">المحادثة (${u.msgs || 0})</button>
+        <button data-a="setpass" data-id="${u.id}">كلمة سر جديدة</button>
+        <button class="del" data-a="delete" data-id="${u.id}">حذف</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="6">مفيش نتائج.</td></tr>';
+  updateSelectionUI();
+}
+
+$('rows').addEventListener('change', e => {
+  const cb = e.target.closest('.user-select'); if (!cb) return;
+  if (cb.checked) selectedUserIds.add(cb.dataset.id); else selectedUserIds.delete(cb.dataset.id);
+  updateSelectionUI();
+});
+$('selectAllUsers').addEventListener('change', e => {
+  users.filter(eligibleForEmail).forEach(u => e.target.checked ? selectedUserIds.add(u.id) : selectedUserIds.delete(u.id));
+  render();
+});
+$('sendSelected').addEventListener('click', () => sendAdminEmail('selected'));
+$('sendSelectedFromComposer').addEventListener('click', () => sendAdminEmail('selected'));
+
+$('rows').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const action = b.dataset.a, id = b.dataset.id;
+  const u = users.find(x => x.id === id); if (!u) return;
+  const payload = { id, action };
+  if (action === 'delete' && !confirm('تحذف حساب ' + u.name + ' نهائيًا؟')) return;
+  if (action === 'ban') {
+    const why = prompt('سبب الحظر (إجباري):');
+    if (!why || !why.trim()) { toast('لازم تكتب السبب.'); return; }
+    payload.reason = why.trim();
+  }
+  if (action === 'chat') {
+    const r = await api('/api/admin/chat', { id });
+    showChat(u, r.data.messages || []);
+    return;
+  }
+  if (action === 'setpass') {
+    const p = prompt('اكتب كلمة السر الجديدة (8 حروف على الأقل):');
+    if (!p) return; payload.password = p;
+  }
+  const r = await api('/api/admin/user', payload);
+  toast(r.ok ? 'تم.' : (r.data.error || 'حصلت مشكلة.'));
+  if (r.ok) load();
+});
+
+function showChat(u, msgs) {
+  $('chatTitle').textContent = 'محادثة ' + u.name;
+  $('chatBody').innerHTML = msgs.length
+    ? msgs.map(m => `<div class="msg ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}</div>`).join('')
+    : '<p>مفيش محادثات للمستخدم ده.</p>';
+  $('chatDlg').showModal();
+}
+$('chatClose').onclick = () => $('chatDlg').close();
+
+const LOG_LABELS = {
+  login_fail: 'محاولة دخول فاشلة', register: 'تسجيل جديد',
+  job_create: 'إعلان شغل جديد', job_delete: 'حذف إعلان شغل',
+  ban: 'حظر', unban: 'فك حظر', delete: 'حذف حساب', verify: 'تأكيد يدوي', setpass: 'تغيير كلمة سر'
+};
+// تحميل حالة خدمات المنصة
+async function loadOverview() {
+  const message = $('overviewMessage');
+
+  try {
+    const r = await api('/api/admin/overview');
+
+    if (!r.ok) {
+      message.textContent = 'تعذر تحميل حالة المنصة.';
+      return;
+    }
+
+    const data = r.data;
+    const status = value => value
+      ? 'متصل'
+      : 'غير مفعّل';
+
+    $('serviceGemini').textContent = status(data.services.gemini);
+    $('serviceBrevo').textContent = status(data.services.brevo);
+    $('serviceGmail').textContent = status(data.services.gmail);
+    $('activityCount').textContent = data.activityCount ?? 0;
+
+    $('serviceGemini').style.color =
+      data.services.gemini ? 'var(--green)' : 'var(--red)';
+
+    $('serviceBrevo').style.color =
+      data.services.brevo ? 'var(--green)' : 'var(--red)';
+
+    $('serviceGmail').style.color =
+      data.services.gmail ? 'var(--green)' : 'var(--red)';
+
+    message.textContent =
+      'تم تحديث حالة الخدمات بنجاح.';
+
+  } catch {
+    message.textContent = 'تعذر الاتصال بالسيرفر.';
+  }
+}
+
+$('overviewRefresh').onclick = loadOverview;
+let allActivityLogs = [];
+function eventRows(logs) {
+  return logs.length ? logs.map(l => {
+    const u = users.find(x => x.id === l.userId);
+    return `<tr>
+      <td>${l.t ? new Date(l.t).toLocaleString('ar-EG') : '-'}</td>
+      <td>${esc(LOG_LABELS[l.type] || l.type || 'حدث غير معروف')}</td>
+      <td>${esc(u ? u.name : (l.userId || '-'))}</td>
+      <td style="white-space:normal">${esc(l.detail || '')}</td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="4">مفيش نشاط مسجّل لسه.</td></tr>';
+}
+async function loadLogs() {
+  const r = await api('/api/admin/logs');
+  if (!r.ok) { toast(r.data.error || 'تعذر تحميل سجل النشاط.'); return; }
+  allActivityLogs = r.data.logs || [];
+  $('logRows').innerHTML = eventRows(allActivityLogs.slice(0, 200));
+  $('activityCount').textContent = r.data.total ?? allActivityLogs.length;
+}
+function openEvents() {
+  $('eventsRows').innerHTML = eventRows(allActivityLogs);
+  if (!$('eventsDlg').open) $('eventsDlg').showModal();
+}
+$('activityCount').addEventListener('click', openEvents);
+$('activityCount').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEvents(); } });
+$('eventsClose').onclick = () => $('eventsDlg').close();
+$('logRefresh').onclick = loadLogs;
+$('logClear').onclick = async () => {
+  if (!confirm('متأكد إنك عايز تمسح سجل النشاط بالكامل؟ الحذف نهائي.')) return;
+  const r = await api('/api/admin/logs/clear', {});
+  if (!r.ok) { toast(r.data.error || 'فشل حذف سجل النشاط.'); return; }
+  allActivityLogs = [];
+  $('logRows').innerHTML = eventRows([]);
+  $('eventsRows').innerHTML = eventRows([]);
+  $('activityCount').textContent = '0';
+  if ($('eventsDlg').open) $('eventsDlg').close();
+  toast('تم حذف سجل النشاط.');
+};
+
+$('q').addEventListener('input', render);
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  try {
+    const r = await api('/api/admin/login', { password: $('pw').value });
+    if (!r.ok) { $('loginErr').textContent = r.data.error || 'كلمة السر غلط.'; return; }
+    $('pw').value = '';
+    await load();
+    if ($('app').style.display !== 'block') {
+      $('loginErr').textContent = 'كلمة السر صح بس المتصفح ما حفظش الجلسة. افتح الصفحة من http://localhost:3000/admin';
+    }
+  } catch {
+    $('loginErr').textContent = 'مش قادر أوصل للسيرفر. افتح الصفحة من http://localhost:3000/admin مش من الملف مباشرة.';
+  }
+});
+$('logout').onclick = async () => { await api('/api/admin/logout', {}); show(false); };
+// فتح واجهة استعادة كلمة مرور الأدمن
+$('forgotAdminLink').onclick = () => {
+  $('loginForm').style.display = 'none';
+  $('adminResetBox').style.display = 'block';
+  $('adminResetMsg').textContent = '';
+};
+
+
+// الرجوع لتسجيل الدخول
+$('backToAdminLogin').onclick = () => {
+  $('adminResetBox').style.display = 'none';
+  $('loginForm').style.display = 'block';
+};
+
+
+// إرسال كود الاستعادة
+$('sendAdminCode').onclick = async () => {
+  const btn = $('sendAdminCode');
+  const msg = $('adminResetMsg');
+
+  btn.disabled = true;
+  btn.textContent = 'جاري إرسال الكود...';
+  msg.textContent = '';
+
+  try {
+    const r = await api('/api/admin/forgot', {});
+
+    msg.textContent = r.data.message || r.data.error ||
+      'حصلت مشكلة أثناء إرسال الكود.';
+
+    msg.style.color = r.ok ? 'var(--green)' : 'var(--red)';
+
+  } catch {
+    msg.textContent = 'تعذر الاتصال بالسيرفر.';
+    msg.style.color = 'var(--red)';
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'إرسال كود التحقق';
+};
+
+
+// تغيير كلمة مرور الأدمن
+$('adminResetForm').addEventListener('submit', async e => {
+  e.preventDefault();
+
+  const msg = $('adminResetMsg');
+  const btn = e.submitter;
+
+  btn.disabled = true;
+  btn.textContent = 'جاري تغيير كلمة المرور...';
+  msg.textContent = '';
+
+  try {
+    const r = await api('/api/admin/reset', {
+      code: $('adminResetCode').value.trim(),
+      password: $('adminNewPassword').value,
+      confirm: $('adminConfirmPassword').value
+    });
+
+    if (!r.ok) {
+      msg.textContent = r.data.error || 'تعذر تغيير كلمة المرور.';
+      msg.style.color = 'var(--red)';
+      return;
+    }
+
+    $('adminResetForm').reset();
+    $('adminResetBox').style.display = 'none';
+    $('loginForm').style.display = 'block';
+
+    $('loginErr').textContent =
+      'تم تغيير كلمة المرور بنجاح. سجّل دخولك بالكلمة الجديدة.';
+
+    $('loginErr').style.color = 'var(--green)';
+
+  } catch {
+    msg.textContent = 'تعذر الاتصال بالسيرفر.';
+    msg.style.color = 'var(--red)';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'تغيير كلمة المرور';
+  }
+});
+// إرسال بريد لمستخدم واحد أو مجموعة محددة أو لجميع المستخدمين
+async function sendAdminEmail(mode) {
+  const subject = $('broadcastSubject').value.trim();
+  const message = $('broadcastMessage').value.trim();
+  const buttons = [$('sendBroadcast'), $('sendSelected'), $('sendSelectedFromComposer')];
+  const result = $('broadcastResult');
+  if (subject.length < 3) { toast('اكتب عنوانًا صحيحًا للرسالة.'); $('broadcastSubject').focus(); return; }
+  if (message.length < 2) { toast('اكتب محتوى الرسالة.'); $('broadcastMessage').focus(); return; }
+  const eligible = users.filter(eligibleForEmail);
+  const userIds = mode === 'all' ? null : eligible.filter(u => selectedUserIds.has(u.id)).map(u => u.id);
+  const count = mode === 'all' ? eligible.length : userIds.length;
+  if (!count) { toast(mode === 'all' ? 'لا يوجد مستخدمون مؤهلون للإرسال.' : 'حدد مستخدمًا واحدًا على الأقل من الجدول.'); return; }
+  const target = mode === 'all' ? 'جميع المستخدمين المؤهلين' : count === 1 ? 'المستخدم المحدد' : `${count} مستخدمين محددين`;
+  if (!confirm(`هل أنت متأكد من إرسال الرسالة إلى ${target}؟`)) return;
+  buttons.forEach(b => b.disabled = true);
+  $('sendBroadcast').textContent = 'جاري الإرسال...';
+  result.textContent = `يتم إرسال الرسالة إلى ${count} مستلم، لا تغلق الصفحة الآن.`;
+  result.style.color = 'var(--navy)';
+  try {
+    const payload = { subject, message };
+    if (mode !== 'all') payload.userIds = userIds;
+    const r = await api('/api/admin/broadcast', payload);
+    if (!r.ok) { result.textContent = r.data.error || 'فشل إرسال الرسائل.'; result.style.color = 'var(--red)'; return; }
+    result.textContent = `اكتمل الإرسال! الإجمالي: ${r.data.total} | نجح: ${r.data.sent} | فشل: ${r.data.failed}`;
+    result.style.color = 'var(--green)'; toast('انتهت عملية الإرسال.');
+    if (mode !== 'all') { userIds.forEach(id => selectedUserIds.delete(id)); render(); }
+  } catch { result.textContent = 'تعذر الاتصال بالسيرفر.'; result.style.color = 'var(--red)'; }
+  finally { buttons.forEach(b => b.disabled = false); $('sendBroadcast').textContent = 'إرسال لجميع المستخدمين'; }
+}
+$('sendBroadcast').addEventListener('click', () => sendAdminEmail('all'));
+
+document.querySelectorAll('.pw-toggle').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const field = $(btn.dataset.target);
+    if (!field) return;
+    const showPassword = field.type === 'password';
+    field.type = showPassword ? 'text' : 'password';
+    btn.textContent = showPassword ? '🙈' : '👁';
+    btn.setAttribute('aria-label', showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+  });
+});
+/* ===== إدارة الأدوية داخل الأدمن ===== */
+const DR_KEYS = ['name','arabic','active','category','class','uses','how','warnings','interactions','brands','status'];
+let drDrugs = [];
+
+function drMsg(t, bad) { $('drMsg').textContent = t; $('drMsg').style.color = bad ? 'var(--red)' : 'var(--green)'; }
+
+function drRender() {
+  const q = $('drSearch').value.trim().toLowerCase();
+  const list = drDrugs.filter(d => !q || [d.name, d.arabic, d.active, d.category, d.brands].join(' ').toLowerCase().includes(q));
+  $('drRows').innerHTML = list.length ? list.slice(0, 300).map(d => `
+    <tr>
+      <td>${esc(d.name)}</td><td>${esc(d.active)}</td><td>${esc(d.category || '-')}</td>
+      <td class="act">
+        <button type="button" data-e="${esc(d.id)}">تعديل</button>
+        <button type="button" class="del" data-d="${esc(d.id)}">حذف</button>
+      </td>
+    </tr>`).join('') + (list.length > 300 ? '<tr><td colspan="4">يتم عرض أول 300 نتيجة، استخدم البحث.</td></tr>' : '')
+    : '<tr><td colspan="4">لا توجد نتائج.</td></tr>';
+}
+
+async function drLoad() {
+  const r = await api('/api/admin/drugs');
+  if (!r.ok) { drMsg(r.data.error || 'تعذر تحميل الأدوية (السيرفر محتاج تحديث).', true); return; }
+  drDrugs = r.data.drugs || [];
+  drRender();
+}
+
+function drReset() {
+  $('drForm').reset();
+  $('drId').value = '';
+  $('drFormTitle').textContent = 'إضافة دواء جديد';
+  $('drSave').textContent = 'حفظ الدواء';
+}
+
+$('manageDrugs').addEventListener('click', () => {
+  const p = $('drugsPanel');
+  p.style.display = 'block';
+  drLoad();
+  p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+$('drClose').onclick = () => { $('drugsPanel').style.display = 'none'; };
+$('drReset').onclick = drReset;
+$('drSearch').addEventListener('input', drRender);
+
+$('drForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const drug = { id: $('drId').value };
+  DR_KEYS.forEach(k => drug[k] = $('dr_' + k).value.trim());
+  $('drSave').disabled = true;
+  const r = await api('/api/admin/drugs/save', { drug });
+  $('drSave').disabled = false;
+  if (!r.ok) { drMsg(r.data.error || 'فشل الحفظ.', true); return; }
+  drMsg('تم حفظ الدواء بنجاح.');
+  drReset();
+  drLoad();
+});
+
+$('drRows').addEventListener('click', async e => {
+  const edit = e.target.closest('[data-e]');
+  if (edit) {
+    const d = drDrugs.find(x => x.id === edit.dataset.e); if (!d) return;
+    $('drId').value = d.id;
+    DR_KEYS.forEach(k => $('dr_' + k).value = d[k] ?? '');
+    $('drFormTitle').textContent = 'تعديل الدواء: ' + d.name;
+    $('drSave').textContent = 'حفظ التعديلات';
+    $('drForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  const del = e.target.closest('[data-d]');
+  if (del) {
+    const d = drDrugs.find(x => x.id === del.dataset.d);
+    if (!d || !confirm('تحذف ' + d.name + '؟')) return;
+    const r = await api('/api/admin/drugs/delete', { id: d.id });
+    if (!r.ok) { drMsg(r.data.error || 'فشل الحذف.', true); return; }
+    drMsg('تم حذف الدواء.');
+    drLoad();
+  }
+});
+$('manageDrugs').addEventListener('click', () => { window.location.href = '/admin-drugs.html'; });
+load();
+</script>
+</body>
+</html>
