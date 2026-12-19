@@ -340,7 +340,49 @@ body.rcp>*:not(#receipt){display:none!important}body.rcp #receipt{display:block!
 body.rcp #receipt svg{max-width:100%}
 @media(max-width:980px){.qs-grid{grid-template-columns:1fr}.qs-foot{grid-template-columns:1fr}.qs-results{max-height:none}}
 </style>
-</head>
+<style id="nav-dropdown-css">
+/* ===== PharmaMap: نظام القوائم المنسدلة العلوية (نفس ألوان وهوية الموقع) ===== */
+.nav-shell{z-index:40;overflow-x:clip}
+@media(min-width:761px){.nav-shell{position:relative}}
+#moduleNav{display:flex;align-items:stretch;flex-wrap:wrap;gap:2px}
+.nav-group{position:relative;display:flex;align-items:stretch}
+.nav-group[hidden],.nav-menu li[hidden]{display:none!important}
+.nav-top{display:inline-flex;align-items:center;gap:6px;font-family:inherit}
+.nav-top .nav-caret{font-size:9px;opacity:.7;transition:transform .15s}
+.nav-group.open>.nav-top .nav-caret{transform:rotate(180deg)}
+.nav-group.open>.nav-top{background:rgba(8,123,105,.12)!important;color:#065f52}
+.nav-top.on{color:#065f52!important;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0))!important;border-bottom:3px solid #d5a928!important}
+.nav-menu,.dd-sub{position:absolute;top:100%;inset-inline-start:0;z-index:60;min-width:236px;margin:0;padding:6px;list-style:none;
+  background:linear-gradient(145deg,#e6f3f3 0%,#d4e8ea 55%,#c6dde4 100%);border:1px solid #9fbfc9;border-top:3px solid #d5a928;
+  border-radius:0 0 10px 10px;box-shadow:0 10px 26px rgba(16,45,72,.18);
+  opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .12s ease,transform .12s ease,visibility 0s linear .12s}
+.nav-menu.align-end{inset-inline-start:auto;inset-inline-end:0}
+.nav-group.open>.nav-menu,.has-sub.open>.dd-sub{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+.dd-sub{top:-9px;inset-inline-start:100%;margin-inline-start:-3px;border-radius:10px;border-top-width:1px}
+.dd-sub.flip{inset-inline-start:auto;inset-inline-end:100%;margin-inline-start:0;margin-inline-end:-3px}
+.has-sub{position:relative}
+.dd-item{display:flex;align-items:center;gap:9px;width:100%;padding:9px 12px;border:0;border-radius:7px;background:transparent;color:#122b3a;
+  font-family:inherit;font-size:13px;font-weight:700;text-align:right;white-space:nowrap;cursor:pointer}
+.dd-item:hover,.dd-item:focus-visible,.has-sub.open>.dd-item{background:rgba(8,123,105,.14);color:#065f52;outline:none}
+.dd-item:focus-visible{box-shadow:inset 0 0 0 2px rgba(213,169,40,.9)}
+.dd-item.on{color:#065f52;background:rgba(8,123,105,.18);box-shadow:inset -3px 0 0 #d5a928}
+.dd-item .dd-t{flex:1}
+.dd-item kbd{font:700 10px Cairo,sans-serif;padding:1px 6px;border-radius:4px;background:rgba(16,45,72,.08);color:#4f6b7a}
+.dd-item .dd-arrow{font-size:10px;opacity:.65}
+.dd-sep{height:1px;margin:5px 6px;background:#a9c3cc}
+.dd-cap{padding:6px 12px 2px;font-size:10.5px;font-weight:900;color:#4f6b7a;letter-spacing:.3px}
+.nav-flash{outline:3px solid rgba(213,169,40,.85);outline-offset:3px;transition:outline-color .6s}
+.erp-main .panel,.erp-main section>div{scroll-margin-top:76px}
+@media(max-width:900px){
+  .nav-group{position:static}
+  .nav-menu{inset-inline:8px;min-width:0;max-height:70vh;overflow:auto;border-radius:0 0 10px 10px}
+  .nav-menu.align-end{inset-inline:8px}
+  .has-sub{position:static}
+  .dd-sub,.dd-sub.flip{position:static;inset:auto;margin:0;min-width:0;border:0;box-shadow:none;background:transparent;padding:0 14px 4px 0;display:none;opacity:1;visibility:visible;transform:none}
+  .has-sub.open>.dd-sub{display:block}
+}
+@media(prefers-reduced-motion:reduce){.nav-menu,.dd-sub,.nav-caret{transition:none!important}}
+</style></head>
 <body>
 <div id="login">
 <div class="box">
@@ -352,7 +394,7 @@ body.rcp #receipt svg{max-width:100%}
 <button class="btn" id="stBtn" style="width:100%">دخول</button>
 </div>
 </div>
-<div id="app"><header class="erp-header"><div class="erp-brand"><span class="brand-symbol">✚</span><span><strong>PharmaMap</strong><small>PHARMACY ERP</small></span></div><div class="erp-title"><strong>نظام إدارة الصيدلية</strong><small>مركز التشغيل اليومي</small></div><div class="erp-user"><span class="status-pill"><i></i> متصل</span><span class="user-initial">م</span><span id="whoami"></span><button class="logout-btn" id="logout" type="button">خروج</button></div></header><div class="nav-shell"><nav aria-label="أقسام إدارة الصيدلية" class="module-nav" id="moduleNav"><button class="tab module-tab" data-perm="dashboard" data-tab="dash">📊 لوحة التحكم</button><button class="tab module-tab" data-perm="pos" data-tab="qs">⚡ بيع سريع</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="inv">📦 المنتجات</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="stock">🏬 المخزون والتقارير</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="purch">🧾 المشتريات والموردين</button><button class="tab module-tab" data-perm="customers,pos,sales_view" data-tab="cust">🧑‍🤝‍🧑 العملاء والمديونيات</button><button class="tab module-tab" data-perm="pos,finance" data-tab="exp">💵 المصروفات والإيرادات</button><button class="tab module-tab" data-perm="finance" data-tab="pnl">📈 الأرباح والخسائر</button><button class="tab module-tab" data-perm="sales_view" data-tab="sales">🗂 المبيعات</button><button class="tab module-tab" data-perm="any" data-tab="att">⏱ الحضور</button><button class="tab module-tab" data-perm="pos" data-tab="shift">🤝 تسليم الشيفت</button><button class="tab module-tab" data-perm="staff" data-tab="staff">👥 الموظفين والصلاحيات</button><button class="tab module-tab" data-perm="staff" data-tab="pay">💰 حسابات الموظفين</button><button class="tab module-tab" data-perm="reports,finance,sales_view,inventory_view" data-tab="rep">🖨 التقارير والباركود</button><button class="tab module-tab" data-perm="staff" data-tab="set">⚙️ الإعدادات</button></nav></div><main class="erp-main"><div class="page-context"><div><span class="context-kicker">PHARMACY WORKSPACE</span><h1 id="pageHeading">نظرة عامة</h1></div><div class="context-meta"><span class="live-dot"></span><span id="phName"></span></div></div>
+<div id="app"><header class="erp-header"><div class="erp-brand"><span class="brand-symbol">✚</span><span><strong>PharmaMap</strong><small>PHARMACY ERP</small></span></div><div class="erp-title"><strong>نظام إدارة الصيدلية</strong><small>مركز التشغيل اليومي</small></div><div class="erp-user"><span class="status-pill"><i></i> متصل</span><span class="user-initial">م</span><span id="whoami"></span><button class="logout-btn" id="logout" type="button">خروج</button></div></header><div class="nav-shell"><nav aria-label="أقسام إدارة الصيدلية" class="module-nav" id="moduleNav"></nav><!-- أزرار التنقل الأصلية: محفوظة كما هي وهي التي تتحكم في الصلاحيات والتنقل؛ القوائم المنسدلة تشغّلها --><div aria-hidden="true" hidden id="legacyTabs"><button class="tab module-tab" data-perm="dashboard" data-tab="dash">📊 لوحة التحكم</button><button class="tab module-tab" data-perm="pos" data-tab="qs">⚡ بيع سريع</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="inv">📦 المنتجات</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="stock">🏬 المخزون والتقارير</button><button class="tab module-tab" data-perm="inventory_view,inventory_edit" data-tab="purch">🧾 المشتريات والموردين</button><button class="tab module-tab" data-perm="customers,pos,sales_view" data-tab="cust">🧑‍🤝‍🧑 العملاء والمديونيات</button><button class="tab module-tab" data-perm="pos,finance" data-tab="exp">💵 المصروفات والإيرادات</button><button class="tab module-tab" data-perm="finance" data-tab="pnl">📈 الأرباح والخسائر</button><button class="tab module-tab" data-perm="sales_view" data-tab="sales">🗂 المبيعات</button><button class="tab module-tab" data-perm="any" data-tab="att">⏱ الحضور</button><button class="tab module-tab" data-perm="pos" data-tab="shift">🤝 تسليم الشيفت</button><button class="tab module-tab" data-perm="staff" data-tab="staff">👥 الموظفين والصلاحيات</button><button class="tab module-tab" data-perm="staff" data-tab="pay">💰 حسابات الموظفين</button><button class="tab module-tab" data-perm="reports,finance,sales_view,inventory_view" data-tab="rep">🖨 التقارير والباركود</button><button class="tab module-tab" data-perm="staff" data-tab="set">⚙️ الإعدادات</button></div></div><main class="erp-main"><div class="page-context"><div><span class="context-kicker">PHARMACY WORKSPACE</span><h1 id="pageHeading">نظرة عامة</h1></div><div class="context-meta"><span class="live-dot"></span><span id="phName"></span></div></div>
 <section class="module-page" hidden="" id="p-dash">
 <div class="topbar module-heading"><h2>لوحة التحكم</h2><span class="who" id="topWho"></span></div>
 <div class="metric-grid">
@@ -1840,5 +1882,305 @@ $('repBarPrint').onclick=async()=>{
 Object.assign(window,{loadExp,loadPnl,loadCust,loadRep});
 })();
 
-</script><script>(()=>{const map={dash:'لوحة التحكم',qs:'بيع سريع',inv:'المخزون والمنتجات',stock:'المخزون والتقارير',sales:'المبيعات والعملاء',staff:'إدارة الموظفين',att:'الحضور والانصراف',shift:'إدارة الشيفت',pay:'حسابات الموظفين',set:'إعدادات الصيدلية',purch:'المشتريات والموردين',cust:'العملاء والمديونيات',exp:'المصروفات والإيرادات',pnl:'الأرباح والخسائر',rep:'التقارير والباركود'};document.querySelectorAll('.module-tab').forEach(b=>b.addEventListener('click',()=>{const h=document.getElementById('pageHeading');if(h)h.textContent=map[b.dataset.tab]||b.textContent.trim()}));})();</script></body>
+</script><script>(()=>{const map={dash:'لوحة التحكم',qs:'بيع سريع',inv:'المخزون والمنتجات',stock:'المخزون والتقارير',sales:'المبيعات والعملاء',staff:'إدارة الموظفين',att:'الحضور والانصراف',shift:'إدارة الشيفت',pay:'حسابات الموظفين',set:'إعدادات الصيدلية',purch:'المشتريات والموردين',cust:'العملاء والمديونيات',exp:'المصروفات والإيرادات',pnl:'الأرباح والخسائر',rep:'التقارير والباركود'};document.querySelectorAll('.module-tab').forEach(b=>b.addEventListener('click',()=>{const h=document.getElementById('pageHeading');if(h)h.textContent=map[b.dataset.tab]||b.textContent.trim()}));})();</script><script id="nav-dropdown">/* PharmaMap — نظام القوائم المنسدلة العلوية
+   كل اختيار يشغّل التبويب/الدالة الموجودة أصلاً (الأزرار الأصلية محفوظة داخل #legacyTabs وهي مصدر الصلاحيات والتنقل). */
+(()=>{
+const $=id=>document.getElementById(id);
+const nav=$('moduleNav'),legacy=$('legacyTabs');
+if(!nav||!legacy)return;
+
+const INV_REPORTS=[
+ {t:'الأكثر مبيعاً',page:'stock',h:'الأكثر مبيعاً'},
+ {t:'الأصناف الراكدة',page:'stock',h:'الأصناف الراكدة'},
+ {t:'الأكثر ربحية',page:'stock',h:'الأكثر ربحية'},
+ {t:'اقتراحات إعادة الطلب والنواقص',page:'stock',h:'اقتراحات إعادة الطلب'},
+ {t:'تقرير الصلاحية حسب التشغيلات',page:'stock',h:'تقرير الصلاحية'}
+];
+const SEP={sep:1};
+const MENU=[
+ {id:'dash',label:'📊 لوحة التحكم',owns:['dash'],items:[
+  {t:'نظرة عامة',page:'dash',m:1},
+  {t:'آخر العمليات',page:'dash',h:'آخر العمليات'},
+  {t:'تنبيهات المخزون',page:'dash',h:'تنبيهات المخزون'}]},
+ {id:'sales',label:'🗂 المبيعات',owns:['sales','shift'],items:[
+  {t:'البيع السريع',page:'qs',m:1},
+  {t:'فواتير المبيعات',page:'sales',m:1},
+  {t:'المرتجعات / الاستبدال',page:'qs',click:'qsRetBtn',kbd:'F7'},
+  {t:'الفواتير المعلقة',page:'qs',click:'qsHoldsBtn',kbd:'F9'},
+  {t:'تقارير المبيعات',page:'sales',h:'بحث في المبيعات'},
+  SEP,
+  {t:'تسليم الشيفت',page:'shift',m:1}]},
+ {id:'qs',label:'⚡ البيع السريع',owns:['qs'],items:[
+  {t:'بيع سريع جديد',page:'qs',m:1},
+  {t:'الفواتير المعلقة',page:'qs',click:'qsHoldsBtn',kbd:'F9'},
+  {t:'مرتجع / استبدال',page:'qs',click:'qsRetBtn',kbd:'F7'},
+  {t:'الدليفري',page:'qs',click:'qsDelBtn'},
+  SEP,
+  {t:'تقفيل الدرج',page:'shift',m:1}]},
+ {id:'inventory',label:'📦 المخزون',owns:['inv','stock'],items:[
+  {t:'المنتجات',page:'inv',m:1},
+  {t:'طلبية جديدة / إضافة منتجات',page:'inv',sel:'#rcBox'},
+  SEP,
+  {t:'إدارة المخزون',page:'stock',m:1},
+  {t:'الفروع والمخازن',page:'stock',sel:'#whPanel'},
+  {t:'الجرد',page:'stock',sel:'#countPanel'},
+  {t:'التحويل بين المخازن',page:'stock',sel:'#transferPanel'},
+  {t:'التشغيلات والصلاحية',page:'stock',h:'تقرير الصلاحية حسب التشغيلات'},
+  {t:'التالف والهالك',page:'stock',sel:'#damagePanel'},
+  {t:'حركات المخزون',page:'stock',h:'سجل حركة الأصناف'},
+  SEP,
+  {t:'تقارير المخزون',sub:INV_REPORTS}]},
+ {id:'purch',label:'🧾 المشتريات',owns:['purch'],items:[
+  {t:'المشتريات والموردين',page:'purch',m:1},
+  {t:'فاتورة شراء / استلام بضاعة',page:'purch',sel:'#puInvBox'},
+  {t:'مرتجع شراء',page:'purch',sel:'#puRetBox'},
+  {t:'مقارنة أسعار الموردين',page:'purch',h:'مقارنة أسعار الموردين'},
+  {t:'آخر فواتير الشراء والمرتجعات',page:'purch',h:'آخر فواتير الشراء والمرتجعات'}]},
+ {id:'suppliers',label:'🚚 الموردون',owns:[],items:[
+  {t:'قائمة الموردين وكشف الحساب',page:'purch',sel:'#puSupBox'},
+  {t:'دفعة لمورد',page:'purch',sel:'#puPayBox'},
+  {t:'مقارنة أسعار الموردين',page:'purch',h:'مقارنة أسعار الموردين'}]},
+ {id:'cust',label:'🧑‍🤝‍🧑 العملاء',owns:['cust'],items:[
+  {t:'العملاء والمديونيات',page:'cust',m:1},
+  {t:'قائمة العملاء',page:'cust',h:'العملاء'},
+  {t:'إضافة عميل',page:'cust',sel:'#cuAddBox'}]},
+ {id:'acct',label:'💰 الحسابات',owns:['exp','pnl'],items:[
+  {t:'المصروفات والإيرادات',page:'exp',m:1},
+  {t:'تسجيل قيد جديد',page:'exp',h:'تسجيل قيد جديد'},
+  {t:'سجل القيود',page:'exp',h:'السجل'},
+  SEP,
+  {t:'الأرباح والخسائر',page:'pnl',m:1},
+  {t:'قائمة الدخل',page:'pnl',h:'قائمة الدخل'},
+  {t:'مؤشرات مالية سريعة',page:'pnl',h:'مؤشرات مالية'}]},
+ {id:'staff',label:'👥 الموظفون',owns:['staff','att','pay'],items:[
+  {t:'الموظفين والصلاحيات',page:'staff',m:1},
+  {t:'إضافة موظف',page:'staff',h:'إضافة موظف'},
+  {t:'سجل نشاط الموظفين',page:'staff',h:'سجل نشاط الموظفين'},
+  SEP,
+  {t:'الحضور والانصراف',page:'att',m:1},
+  SEP,
+  {t:'حسابات الموظفين',page:'pay',m:1},
+  {t:'إضافة مكافأة أو خصم',page:'pay',h:'إضافة مكافأة أو خصم'}]},
+ {id:'rep',label:'🖨 التقارير',owns:['rep'],items:[
+  {t:'التقارير والباركود',page:'rep',m:1},
+  {t:'تقارير المبيعات',page:'sales',h:'بحث في المبيعات'},
+  {t:'تقارير المخزون',sub:INV_REPORTS},
+  {t:'التقارير المالية',sub:[
+    {t:'المصروفات والإيرادات',page:'exp',m:1},
+    {t:'قائمة الدخل',page:'pnl',h:'قائمة الدخل'},
+    {t:'مؤشرات مالية سريعة',page:'pnl',h:'مؤشرات مالية'}]},
+  {t:'سجل تسليمات الشيفت',page:'shift',h:'سجل التسليمات'}]},
+ {id:'set',label:'⚙️ الإعدادات',owns:['set'],items:[{t:'الإعدادات',page:'set',m:1}],single:true}
+];
+
+/* ---------- أدوات ---------- */
+const real=p=>legacy.querySelector('.tab[data-tab="'+p+'"]');
+const curPage=()=>{const b=legacy.querySelector('.tab.on');return b?b.dataset.tab:null};
+const norm=s=>(s||'').replace(/[^\p{L}\p{M}\p{N}\s\/()]/gu,'').replace(/\s+/g,' ').trim();
+const narrow=()=>window.matchMedia('(max-width:900px)').matches;
+const specs=new WeakMap();
+
+function findTarget(spec){
+  let el=null;
+  if(spec.sel)el=document.querySelector(spec.sel);
+  else if(spec.h){
+    const sec=$('p-'+spec.page);if(!sec)return null;
+    const hs=[...sec.querySelectorAll('h2,h3')],w=norm(spec.h);
+    const hit=hs.find(h=>norm(h.textContent)===w)||hs.find(h=>norm(h.textContent).includes(w));
+    el=hit?(hit.closest('.panel')||hit.parentElement):null;
+  }
+  return el&&el.getClientRects().length?el:null;
+}
+function navigate(spec){
+  const tab=real(spec.page);if(!tab)return;
+  const already=curPage()===spec.page;
+  if(!already||spec.m)tab.click();           // نفس سلوك الضغط على التبويب الأصلي
+  const delay=already?0:160;
+  if(spec.click){setTimeout(()=>{const b=$(spec.click);if(b)b.click()},already?0:140);return}
+  if(spec.sel||spec.h){
+    setTimeout(()=>{
+      const el=findTarget(spec);
+      if(!el){window.scrollTo({top:0,behavior:'smooth'});return}
+      el.scrollIntoView({behavior:'smooth',block:'start'});
+      el.classList.add('nav-flash');setTimeout(()=>el.classList.remove('nav-flash'),1700);
+    },delay);
+  }
+}
+
+/* ---------- بناء القوائم ---------- */
+const groups=[];
+function buildItem(it,ul){
+  const li=document.createElement('li');
+  if(it.sep){li.className='dd-sep';li.setAttribute('role','separator');ul.appendChild(li);return}
+  li.setAttribute('role','none');
+  const b=document.createElement('button');b.type='button';b.className='dd-item';b.setAttribute('role','menuitem');
+  const t=document.createElement('span');t.className='dd-t';t.textContent=it.t;b.appendChild(t);
+  if(it.sub){
+    li.className='has-sub';b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false');
+    const a=document.createElement('span');a.className='dd-arrow';a.textContent='◂';b.appendChild(a);
+    const sub=document.createElement('ul');sub.className='dd-sub';sub.setAttribute('role','menu');sub.setAttribute('aria-label',it.t);
+    it.sub.forEach(s=>buildItem(s,sub));
+    li.appendChild(b);li.appendChild(sub);
+  }else{
+    if(it.kbd){const k=document.createElement('kbd');k.textContent=it.kbd;b.appendChild(k)}
+    b.dataset.like=it.page;if(it.m)b.dataset.main='1';
+    specs.set(b,it);li.appendChild(b);
+  }
+  ul.appendChild(li);
+}
+MENU.forEach(def=>{
+  const el=document.createElement('div');el.className='nav-group';el.dataset.g=def.id;
+  const top=document.createElement('button');top.type='button';top.className='module-tab nav-top';
+  top.textContent=def.label;
+  const g={def,el,top,single:!!def.single,timer:0,suppress:false,pt:'mouse'};
+  const firstLeaf=def.items.find(i=>!i.sep&&!i.sub);
+  g.home=firstLeaf;
+  if(g.single){top.dataset.like=firstLeaf.page;if(firstLeaf.m)top.dataset.main='1'}
+  else{
+    const c=document.createElement('i');c.className='nav-caret';c.textContent='▾';top.appendChild(document.createTextNode(' '));top.appendChild(c);
+    top.setAttribute('aria-haspopup','menu');top.setAttribute('aria-expanded','false');top.setAttribute('aria-controls','ddm-'+def.id);
+    const ul=document.createElement('ul');ul.className='nav-menu';ul.id='ddm-'+def.id;ul.setAttribute('role','menu');ul.setAttribute('aria-label',def.label.replace(/^[^\p{L}]+/u,''));
+    def.items.forEach(i=>buildItem(i,ul));
+    el.appendChild(ul);g.menu=ul;
+  }
+  el.insertBefore(top,el.firstChild);
+  nav.appendChild(el);groups.push(g);
+});
+const groupOf=n=>groups.find(g=>g.el.contains(n));
+
+/* ---------- الصلاحيات والتمييز (مرآة للأزرار الأصلية) ---------- */
+let lastGroup=null;
+const vis=p=>{const r=real(p);return !!r&&r.style.display!=='none'};
+function tidy(ul){
+  const lis=[...ul.children];let prevSep=true;
+  lis.forEach(li=>{if(li.classList.contains('dd-sep')){li.hidden=prevSep;if(!li.hidden)prevSep=true}else if(!li.hidden)prevSep=false});
+  for(let i=lis.length-1;i>=0;i--){const li=lis[i];if(li.hidden)continue;if(li.classList.contains('dd-sep'))li.hidden=true;else break}
+}
+function sync(){
+  const cur=curPage();
+  groups.forEach(g=>{
+    if(g.single){g.el.hidden=!vis(g.top.dataset.like);return}
+    g.menu.querySelectorAll('[data-like]').forEach(b=>{b.closest('li').hidden=!vis(b.dataset.like);b.classList.toggle('on',!!b.dataset.main&&b.dataset.like===cur)});
+    g.menu.querySelectorAll('li.has-sub').forEach(li=>{li.hidden=!li.querySelector('.dd-sub li:not([hidden]) > .dd-item')});
+    [g.menu,...g.menu.querySelectorAll('.dd-sub')].forEach(tidy);
+    g.el.hidden=!g.menu.querySelector('li:not([hidden]) > .dd-item[data-like]');
+  });
+  let act=null;
+  if(lastGroup&&!lastGroup.el.hidden&&lastGroup.def.items.concat(...lastGroup.def.items.filter(i=>i.sub).map(i=>i.sub)).some(i=>i.page===cur))act=lastGroup;
+  if(!act)act=groups.find(g=>g.def.owns.includes(cur))||null;
+  groups.forEach(g=>g.top.classList.toggle('on',g===act));
+  if(typeof placeAll==='function')placeAll();
+}
+
+/* ---------- فتح / إغلاق ---------- */
+let openG=null;
+function place(g){
+  const m=g.menu;m.classList.remove('align-end');if(narrow())return;
+  if(m.getBoundingClientRect().left<6)m.classList.add('align-end');
+}
+function placeAll(){groups.forEach(g=>{if(g.menu&&!g.el.hidden)place(g)})}
+function placeSub(li){
+  const s=li.querySelector(':scope > .dd-sub');if(!s||narrow())return;
+  s.classList.remove('flip');
+  if(s.getBoundingClientRect().left<6)s.classList.add('flip');
+}
+function closeSubs(root,except){
+  root.querySelectorAll('li.has-sub.open').forEach(li=>{if(li!==except&&!(except&&li.contains(except))){li.classList.remove('open');li.firstChild.setAttribute('aria-expanded','false')}});
+}
+function openGroup(g,focus){
+  clearTimeout(g.timer);
+  if(openG&&openG!==g)closeGroup(openG);
+  g.el.classList.add('open');g.top.setAttribute('aria-expanded','true');openG=g;place(g);
+  if(focus){const f=[...g.menu.querySelectorAll(':scope > li:not([hidden]) > .dd-item')];const t=focus==='last'?f[f.length-1]:f[0];if(t)t.focus()}
+}
+function closeGroup(g){
+  clearTimeout(g.timer);if(!g.menu)return;
+  closeSubs(g.menu);g.el.classList.remove('open');g.top.setAttribute('aria-expanded','false');if(openG===g)openG=null;
+}
+const closeAll=()=>groups.forEach(g=>{if(g.menu)closeGroup(g)});
+function openSub(li,focus){
+  clearTimeout(li._t);closeSubs(li.parentElement,li);
+  li.classList.add('open');li.firstChild.setAttribute('aria-expanded','true');placeSub(li);
+  if(focus){const f=li.querySelector(':scope > .dd-sub > li:not([hidden]) > .dd-item');if(f)f.focus()}
+}
+function closeSub(li){clearTimeout(li._t);closeSubs(li);li.classList.remove('open');li.firstChild.setAttribute('aria-expanded','false')}
+
+/* ---------- الماوس / اللمس ---------- */
+groups.forEach(g=>{
+  g.top.addEventListener('pointerdown',e=>{g.pt=e.pointerType||'mouse'});
+  if(!g.menu){g.top.addEventListener('click',()=>{closeAll();lastGroup=g;navigate(Object.assign({},g.home,{m:1}))});return}
+  g.el.addEventListener('pointerenter',e=>{if(e.pointerType!=='mouse'||g.suppress)return;openGroup(g)});
+  g.el.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse')return;g.suppress=false;clearTimeout(g.timer);g.timer=setTimeout(()=>closeGroup(g),260)});
+  g.top.addEventListener('click',e=>{
+    const isOpen=g.el.classList.contains('open');
+    if(e.detail===0){isOpen?closeGroup(g):openGroup(g,'first');return}      // لوحة المفاتيح
+    if(g.pt==='mouse'){if(isOpen){closeGroup(g);g.suppress=true;lastGroup=g;navigate(Object.assign({},g.home,{m:1}))}else openGroup(g);return}
+    if(isOpen){closeGroup(g);lastGroup=g;navigate(Object.assign({},g.home,{m:1}))}else openGroup(g);      // لمس: الأولى تفتح والثانية تنتقل
+  });
+});
+nav.querySelectorAll('li.has-sub').forEach(li=>{
+  li.addEventListener('pointerenter',e=>{if(e.pointerType!=='mouse')return;openSub(li)});
+  li.addEventListener('pointerleave',e=>{if(e.pointerType!=='mouse')return;clearTimeout(li._t);li._t=setTimeout(()=>closeSub(li),260)});
+});
+nav.addEventListener('click',e=>{
+  const b=e.target.closest('.dd-item');if(!b)return;
+  const li=b.parentElement;
+  if(li.classList.contains('has-sub')){li.classList.contains('open')?closeSub(li):openSub(li,e.detail===0);return}
+  const g=groupOf(b);const spec=specs.get(b);if(!spec)return;
+  lastGroup=g;if(g)g.suppress=true;closeAll();navigate(spec);
+  if(e.detail===0&&g&&g.top)g.top.focus({preventScroll:true});
+});
+document.addEventListener('pointerdown',e=>{if(!nav.contains(e.target))closeAll()});
+window.addEventListener('resize',()=>{closeAll();placeAll()});
+window.addEventListener('load',placeAll);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(placeAll);
+
+/* ---------- لوحة المفاتيح ---------- */
+const tops=()=>groups.filter(g=>!g.el.hidden).map(g=>g.top);
+const itemsOf=ul=>[...ul.querySelectorAll(':scope > li:not([hidden]) > .dd-item')];
+nav.addEventListener('keydown',e=>{
+  const k=e.key,t=e.target;
+  if(t.classList.contains('nav-top')){
+    const g=groupOf(t),list=tops(),i=list.indexOf(t);
+    if(k==='ArrowDown'&&g.menu){e.preventDefault();openGroup(g,'first')}
+    else if(k==='ArrowUp'&&g.menu){e.preventDefault();openGroup(g,'last')}
+    else if(k==='ArrowLeft'||k==='ArrowRight'){e.preventDefault();const n=list[(i+(k==='ArrowLeft'?1:-1)+list.length)%list.length];closeAll();n.focus()}
+    else if(k==='Home'){e.preventDefault();closeAll();list[0].focus()}
+    else if(k==='End'){e.preventDefault();closeAll();list[list.length-1].focus()}
+    else if(k==='Escape'&&g.menu){closeGroup(g)}
+    return;
+  }
+  if(!t.classList.contains('dd-item'))return;
+  const ul=t.closest('ul'),li=t.parentElement,g=groupOf(t),list=itemsOf(ul),i=list.indexOf(t);
+  const inSub=ul.classList.contains('dd-sub');
+  if(k==='ArrowDown'){e.preventDefault();list[(i+1)%list.length].focus()}
+  else if(k==='ArrowUp'){e.preventDefault();list[(i-1+list.length)%list.length].focus()}
+  else if(k==='Home'){e.preventDefault();list[0].focus()}
+  else if(k==='End'){e.preventDefault();list[list.length-1].focus()}
+  else if(k==='Escape'){
+    e.preventDefault();
+    if(inSub){const p=ul.parentElement;closeSub(p);p.firstChild.focus()}
+    else{closeGroup(g);g.top.focus()}
+  }
+  else if(k==='ArrowLeft'||k==='ArrowRight'){
+    e.preventDefault();
+    const subSide=el=>el.classList.contains('flip')?'ArrowRight':'ArrowLeft';   // الاتجاه الذي تفتح ناحيته القائمة الفرعية
+    if(inSub){const p=ul.parentElement;if(k!==subSide(ul)){closeSub(p);p.firstChild.focus()}}
+    else if(li.classList.contains('has-sub')){openSub(li,true)}
+    else{const l=tops(),j=l.indexOf(g.top),n=l[(j+(k==='ArrowLeft'?1:-1)+l.length)%l.length];closeGroup(g);n.focus();const ng=groupOf(n);if(ng.menu)openGroup(ng,'first')}
+  }
+});
+nav.addEventListener('focusout',e=>{
+  const g=groupOf(e.target);if(!g||!g.menu)return;
+  if(e.relatedTarget&&g.el.contains(e.relatedTarget))return;
+  if(!e.relatedTarget&&g.el.matches(':hover'))return;
+  closeGroup(g);
+});
+
+/* ---------- ربط بالنظام القديم ---------- */
+new MutationObserver(sync).observe(legacy,{subtree:true,attributes:true,attributeFilter:['style','class']});
+sync();placeAll();
+window.pmNav={sync,closeAll,navigate,MENU};
+})();
+</script></body>
 </html>
