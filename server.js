@@ -115,6 +115,117 @@ function writeJson(file, data) {
   fs.writeFileSync(tmp, JSON.stringify(data));
   fs.renameSync(tmp, file);
 }
+/* ========== حالة الموقع ========== */
+const SITE_STATUS_FILE = path.join(DATA_DIR, "site-status.json");
+
+function getSiteStatus() {
+  const saved = readJson(SITE_STATUS_FILE, {});
+  const mode = ["normal", "maintenance", "problem"].includes(saved?.mode)
+    ? saved.mode
+    : "normal";
+
+  return {
+    mode,
+    message: String(saved?.message || "").slice(0, 500),
+    returnAt: String(saved?.returnAt || "").slice(0, 100),
+    updatedAt: saved?.updatedAt || null
+  };
+}
+
+function escapeStatusHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[ch]);
+}
+
+function siteStatusPage(status) {
+  const maintenance = status.mode === "maintenance";
+  const title = maintenance
+    ? "الموقع في مرحلة تحديث"
+    : "الموقع غير متاح مؤقتًا";
+
+  const defaultMessage = maintenance
+    ? "بنعتذر عن عدم إتاحة الموقع حاليًا. فريق PharmaMap يعمل على التحديثات لتحسين الخدمة. شكرًا لصبركم."
+    : "بنعتذر عن العطل الحالي. فريق PharmaMap يعمل على حل المشكلة وإعادة الخدمة في أسرع وقت.";
+
+  const message = escapeStatusHtml(
+    status.message || defaultMessage
+  ).replace(/\n/g, "<br>");
+
+  const returnAt = status.returnAt
+    ? `<div class="time">الوقت المتوقع للعودة: ${escapeStatusHtml(status.returnAt)}</div>`
+    : "";
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} | PharmaMap</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  min-height:100vh;
+  display:grid;
+  place-items:center;
+  padding:22px;
+  background:radial-gradient(circle at 80% 15%,#173b73 0,transparent 35%),linear-gradient(145deg,#030a19,#07152f 65%,#030916);
+  font-family:Tahoma,Arial;
+  color:#fff
+}
+.card{
+  width:min(680px,100%);
+  padding:42px 30px;
+  text-align:center;
+  border:1px solid #d6b15a66;
+  border-radius:24px;
+  background:#0b1935ed;
+  box-shadow:0 20px 70px #0008
+}
+.brand{font-size:25px;font-weight:900;color:#f0d78c}
+.symbol{
+  width:76px;height:76px;margin:26px auto 18px;
+  border:2px solid #d6b15a;border-radius:50%;
+  display:grid;place-items:center;
+  color:#f0d78c;font-size:35px
+}
+h1{
+  font-size:clamp(24px,5vw,34px);
+  color:#f0d78c;margin:0 0 14px
+}
+.message{
+  font-size:17px;line-height:2;
+  color:#e4eaf5;margin:auto;max-width:540px
+}
+.time{
+  margin:22px auto 0;padding:12px;
+  border:1px solid #d6b15a55;
+  border-radius:12px;color:#f0d78c
+}
+.foot{margin-top:30px;color:#aab8d0;font-size:13px}
+</style>
+</head>
+
+<body>
+<main class="card">
+  <div class="brand">PharmaMap</div>
+  <div class="symbol">${maintenance ? "↻" : "!"}</div>
+  <h1>${title}</h1>
+  <p class="message">${message}</p>
+  ${returnAt}
+  <div class="foot">
+    نعتذر عن الإزعاج، شكرًا لتفهمكم وثقتكم في PharmaMap.
+  </div>
+</main>
+</body>
+</html>`;
+}
 /* ========== إدارة قاعدة الأدوية ========== */
 const DRUGS_FILE = path.join(DATA_DIR, "drugs.json");
 function parseLegacyDrugFile() {
@@ -652,6 +763,142 @@ const pharmacyHandle = createPharmacy({
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${HOST}:${PORT}`).pathname;
+
+    /* ----- الاستعلام عن حالة الموقع ----- */
+if (req.method === "GET" && url === "/api/site-status") {
+  return json(res, 200, { status: getSiteStatus() });
+}
+
+/* ----- صفحة إدارة حالة الموقع ----- */
+if (req.method === "GET" && url === "/admin/site-status") {
+  if (!adminOk(req)) {
+    res.writeHead(302, { Location: "/admin" });
+    return res.end();
+  }
+
+  const status = getSiteStatus();
+
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+
+  return res.end(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حالة الموقع | PharmaMap</title>
+<style>
+body{font-family:Tahoma,Arial;background:#07152f;color:#fff;padding:24px;margin:0}
+.panel{max-width:650px;margin:35px auto;background:#102344;padding:25px;border:1px solid #c99a35;border-radius:16px}
+h2{color:#f0d78c}
+label{display:block;margin:16px 0 8px}
+select,textarea,input{width:100%;padding:12px;border-radius:8px;border:1px solid #667;background:#fff;color:#111;font:inherit}
+textarea{min-height:110px}
+button{margin-top:20px;padding:13px 25px;background:#c99a35;color:#111;border:0;border-radius:8px;font-weight:bold;cursor:pointer}
+.note{color:#cbd5e1;line-height:1.8}
+#result{margin-top:15px}
+</style>
+</head>
+<body>
+<main class="panel">
+<h2>إدارة حالة PharmaMap</h2>
+<p class="note">اختار حالة الموقع. التغيير يظهر للزوار فور حفظه، مع بقاء لوحة الإدارة متاحة.</p>
+
+<form id="statusForm">
+<label>حالة الموقع</label>
+<select name="mode">
+<option value="normal" ${status.mode === "normal" ? "selected" : ""}>يعمل بشكل طبيعي</option>
+<option value="maintenance" ${status.mode === "maintenance" ? "selected" : ""}>صيانة وتحديث</option>
+<option value="problem" ${status.mode === "problem" ? "selected" : ""}>عطل مؤقت</option>
+</select>
+
+<label>رسالة للزوار</label>
+<textarea name="message" maxlength="500">${escapeStatusHtml(status.message)}</textarea>
+
+<label>الوقت المتوقع للعودة</label>
+<input name="returnAt" maxlength="100" value="${escapeStatusHtml(status.returnAt)}">
+
+<button type="submit">حفظ حالة الموقع</button>
+</form>
+
+<div id="result"></div>
+</main>
+
+<script>
+document.getElementById("statusForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+
+  const data=Object.fromEntries(new FormData(e.currentTarget));
+  const result=document.getElementById("result");
+
+  result.textContent="جارٍ الحفظ...";
+
+  try{
+    const response=await fetch("/api/admin/site-status",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(data)
+    });
+
+    const answer=await response.json();
+    result.textContent=response.ok
+      ?"تم حفظ حالة الموقع بنجاح"
+      :(answer.error||"تعذر الحفظ");
+
+  }catch{
+    result.textContent="تعذر الاتصال بالسيرفر";
+  }
+});
+</script>
+</body>
+</html>`);
+}
+
+/* ----- حفظ حالة الموقع ----- */
+if (req.method === "POST" && url === "/api/admin/site-status") {
+  if (!adminOk(req)) {
+    return json(res, 401, { error: "غير مصرّح." });
+  }
+
+  const body = await readBody(req);
+  const mode = String(body.mode || "");
+
+  if (!["normal", "maintenance", "problem"].includes(mode)) {
+    return json(res, 400, { error: "حالة الموقع غير صحيحة." });
+  }
+
+  const status = {
+    mode,
+    message: String(body.message || "").trim().slice(0, 500),
+    returnAt: String(body.returnAt || "").trim().slice(0, 100),
+    updatedAt: new Date().toISOString()
+  };
+
+  writeJson(SITE_STATUS_FILE, status);
+  logEvent("site_status_change", "admin", mode);
+
+  return json(res, 200, { ok: true, status });
+}
+
+/* ----- إيقاف الموقع للزوار عند الصيانة أو العطل ----- */
+const currentSiteStatus = getSiteStatus();
+
+const adminPath =
+  url === "/admin" ||
+  url.startsWith("/admin/") ||
+  url.startsWith("/api/admin/");
+
+if (!adminPath && currentSiteStatus.mode !== "normal") {
+  res.writeHead(503, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Retry-After": "300"
+  });
+
+  return res.end(siteStatusPage(currentSiteStatus));
+}
     
       /* ----- صفحة الأدمن ----- */
     if (req.method === "GET" && url === "/admin") {
