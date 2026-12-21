@@ -663,8 +663,9 @@ const parseScan=(raw)=>{
   return { barcode: g[0] === "0" ? g.slice(1) : g, expiry };
 };
 const money=n=>Number(n||0).toFixed(2);
-async function api(url,body){
-  const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+async function api(url,body,branch){
+  const br=branch||sessionStorage.getItem('pmBranch'),h=br?{'X-Branch':br}:{};
+  const r=await fetch(url,body?{method:'POST',headers:{...h,'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:h});
   let d={};try{d=await r.json()}catch{}
   return {ok:r.ok,status:r.status,data:d};
 }
@@ -2409,5 +2410,56 @@ $('aoSave').onclick=()=>{
   saveXlsx('purchase-order.xlsx',[[['المورد','الصنف','الرصيد','المطلوب','سعر تقديري'],...rows.map(r=>[...r])]]);
 };
 })();</script>
+<script>
+(async()=>{
+  const go=id=>{sessionStorage.setItem('pmBranch',id);location.reload()};
+  const r=await api('/api/pharmacy/me');
+  if(r.data.badBranch){sessionStorage.removeItem('pmBranch');location.reload();return}
+  const box=document.querySelector('.erp-user');
+  if(!r.ok||!box||!r.data.branches.length)return;
+  const sel=document.createElement('select');sel.setAttribute('aria-label','الفرع');sel.style.cssText='width:auto;margin:0';
+  r.data.branches.forEach(b=>sel.add(new Option(b.name,b.id,false,b.id===r.data.branch)));
+  sel.onchange=()=>go(sel.value);
+  const add=document.createElement('button');add.type='button';add.className='logout-btn';add.textContent='+ فرع';
+  add.onclick=async()=>{const name=prompt('اسم الفرع الجديد');if(!name)return;
+    const x=await api('/api/pharmacy/branches/add',{name});x.ok?go(x.data.id):alert(x.data.error||'تعذر الإضافة')};
+  box.prepend(sel,add);
+  const list=r.data.branches;
+  if(list.length<2)return;
+  const el=(tag,text,parent)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;parent&&parent.append(e);return e};
+  const open=title=>{const d=el('dialog',null,document.body);d.dir='rtl';d.style.cssText='width:min(720px,94vw);max-height:85vh;overflow:auto';
+    el('h3',title,d);el('button','إغلاق',d).onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d};
+  const btn=(text,fn)=>{const b=el('button',text);b.type='button';b.className='logout-btn';b.onclick=fn;box.prepend(b)};
+  btn('تحويل لفرع',async()=>{
+    const d=open('تحويل بضاعة من الفرع الحالي'),field=(t,tag)=>el(tag,null,el('label',t,d));
+    const p=field('الصنف','select'),fw=field('من مخزن','select'),to=field('إلى فرع','select'),tw=field('إلى مخزن','select'),q=field('عدد العلب','input');
+    const fill=async(sel,branch)=>{sel.length=0;const x=await api('/api/pharmacy/warehouses',null,branch);(x.data.warehouses||[]).forEach(w=>sel.add(new Option(w.name,w.id,false,w.isDefault)))};
+    q.type='number';q.min=1;
+    (await api('/api/pharmacy/products')).data.products.forEach(x=>p.add(new Option(x.name,x.id)));
+    list.filter(b=>b.id!==r.data.branch).forEach(b=>to.add(new Option(b.name,b.id)));
+    to.onchange=()=>fill(tw,to.value);await fill(fw);await to.onchange();
+    const ok=el('button','تحويل',d);ok.onclick=async()=>{ok.disabled=true;
+      const x=await api('/api/pharmacy/branches/transfer',{productId:p.value,to:to.value,qty:Number(q.value),fromWarehouse:fw.value,toWarehouse:tw.value});
+      if(x.ok){alert('تم التحويل');location.reload()}else{ok.disabled=false;alert(x.data.error||'تعذر التحويل')}};
+  });
+  btn('تقرير الفروع',()=>{
+    const d=open('تقرير مجمع للفروع'),from=el('input',null,d),to=el('input',null,d),go=el('button','عرض',d),out=el('div',null,d);
+    const now=new Date(),iso=x=>x.toLocaleDateString('en-CA');from.type=to.type='date';
+    from.value=iso(new Date(now.getFullYear(),now.getMonth(),1));to.value=iso(now);
+    go.onclick=async()=>{out.textContent='جاري التحميل…';
+      const keys=['netSales','grossProfit','expensesTotal','payroll','netProfit','inventoryValue'],sum=keys.map(()=>0);
+      const t=el('table');t.style.width='100%';
+      const row=a=>{const tr=el('tr',null,t);a.forEach(v=>el('td',v,tr))};
+      row(['الفرع','صافي المبيعات','مجمل الربح','المصروفات','المرتبات','صافي الربح','قيمة المخزون']);
+      for(const b of list){
+        const x=await api('/api/pharmacy/reports/pnl',{from:dStart(from.value),to:dEnd(to.value),includePayroll:true},b.id);
+        if(!x.ok){out.textContent='تعذر تحميل تقرير '+b.name;return}
+        row([b.name,...keys.map((k,i)=>{const v=Number(x.data[k])||0;sum[i]+=v;return v.toFixed(2)})]);
+      }
+      row(['الإجمالي',...sum.map(v=>v.toFixed(2))]);out.replaceChildren(t)};
+    go.onclick();
+  });
+})();
+</script>
 </body>
 </html>
