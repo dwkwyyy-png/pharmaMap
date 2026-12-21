@@ -1922,6 +1922,7 @@ const MENU=[
   {t:'طلبية جديدة / إضافة منتجات',page:'inv',sel:'#rcBox'},
   SEP,
   {t:'إدارة المخزون',page:'stock',m:1},
+  {t:'اقتراح الطلبية وقيمة المخزون',page:'stock',sel:'#bpStock'},
   {t:'الفروع والمخازن',page:'stock',sel:'#whPanel'},
   {t:'الجرد',page:'stock',sel:'#countPanel'},
   {t:'التحويل بين المخازن',page:'stock',sel:'#transferPanel'},
@@ -1934,6 +1935,9 @@ const MENU=[
   {t:'المشتريات والموردين',page:'purch',m:1},
   {t:'فاتورة شراء / استلام بضاعة',page:'purch',sel:'#puInvBox'},
   {t:'مرتجع شراء',page:'purch',sel:'#puRetBox'},
+  {t:'عروض أسعار الموردين',page:'purch',sel:'#bpQuote'},
+  {t:'استحقاقات وتقرير الموردين',page:'purch',sel:'#bpDue'},
+  {t:'إلغاء فاتورة شراء',page:'purch',sel:'#bpCancel'},
   {t:'مقارنة أسعار الموردين',page:'purch',h:'مقارنة أسعار الموردين'},
   {t:'آخر فواتير الشراء والمرتجعات',page:'purch',h:'آخر فواتير الشراء والمرتجعات'}]},
  {id:'suppliers',label:'🚚 الموردون',owns:[],items:[
@@ -2182,5 +2186,61 @@ new MutationObserver(sync).observe(legacy,{subtree:true,attributes:true,attribut
 sync();placeAll();
 window.pmNav={sync,closeAll,navigate,MENU};
 })();
-</script></body>
+</script><script id="buyPlus">(()=>{
+const $=id=>document.getElementById(id);
+const e=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const n=v=>(Math.round(v*100)/100).toLocaleString('ar-EG');
+const table=(heads,rows)=>'<div class="wrap"><table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+(rows.join('')||'<tr><td colspan="'+heads.length+'">مفيش بيانات لسه</td></tr>')+'</tbody></table></div>';
+const tr=c=>'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+function panel(page,id,title,html){
+  const d=document.createElement('div');d.className='panel';d.id=id;d.innerHTML='<h3>'+title+'</h3>'+html;
+  $('p-'+page).appendChild(d);
+}
+panel('purch','bpDue','استحقاقات وتقرير الموردين','<div id="bpDueOut"></div>');
+panel('purch','bpQuote','عروض أسعار الموردين','<div class="row"><div><label>المورد</label><select id="bpSup"></select></div><div><label>الصنف</label><select id="bpProd"></select></div><div><label>سعر العلبة</label><input id="bpPrice" type="number" min="0" step="0.01"/></div><div><label>ساري حتى</label><input id="bpUntil" type="date"/></div></div><button class="btn" id="bpAdd" type="button">إضافة العرض</button><div class="err" id="bpMsg"></div><div id="bpQuotes"></div>');
+panel('purch','bpCancel','إلغاء فاتورة شراء','<p class="who">للفواتير اللي ماتدفعش منها حاجة ومالهاش مرتجع.</p><div id="bpInv"></div>');
+panel('stock','bpStock','اقتراح الطلبية وقيمة المخزون','<div id="bpStockOut"></div>');
+const get=async(u,k)=>{const r=await api('/api/pharmacy/'+u);return r.ok?r.data[k]:null};
+const opts=(el,list)=>{const v=el.value;el.innerHTML=list.map(x=>'<option value="'+e(x.id)+'">'+e(x.name)+'</option>').join('');if(v)el.value=v};
+
+async function loadBuy(){
+  const [sups,pur,quotes]=await Promise.all([get('suppliers','suppliers'),get('purchases','purchases'),get('quotes','quotes')]);
+  if(!sups||!pur||!quotes)return;
+  opts($('bpSup'),sups);opts($('bpProd'),products);
+  const inv=pur.filter(x=>x.type==='invoice'&&!x.cancelled);
+  const today=new Date().toLocaleDateString('en-CA'),soon=new Date(Date.now()+7*864e5).toLocaleDateString('en-CA');
+  const dated=inv.filter(x=>x.due>0&&x.dueDate&&x.dueDate<=soon&&(sups.find(s=>s.id===x.supplierId)||{}).balance>0).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+  $('bpDueOut').innerHTML='<p class="who">فواتير آجلة متأخرة أو مستحقة خلال 7 أيام (راجع رصيد المورد قبل السداد)</p>'+table(['المورد','الفاتورة','الآجل وقت الشراء','الاستحقاق'],dated.map(x=>tr([e(x.supplierName),e(x.no),n(x.due),e(x.dueDate)+(x.dueDate<today?' ⚠️ متأخرة':'')])))
+   +table(['المورد','إجمالي المشتريات (آخر 200 حركة)','المستحق له'],sups.map(s=>tr([e(s.name),n(inv.filter(x=>x.supplierId===s.id).reduce((t,x)=>t+x.total,0)),n(s.balance)])));
+  const live=quotes.filter(q=>!q.validUntil||q.validUntil>=today),latest=new Map();
+  live.forEach(q=>{const k=q.productId+'|'+q.supplierId;if(!latest.has(k))latest.set(k,q)});
+  const list=[...latest.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.price-b.price),best={};
+  list.forEach(q=>best[q.productId]??=q.price);
+  $('bpQuotes').innerHTML=table(['الصنف','المورد','السعر','ساري حتى'],list.map(q=>tr([e(q.name),e(q.supplierName),n(q.price)+(q.price===best[q.productId]?' ✅ الأرخص':''),e(q.validUntil||'مفتوح')])));
+  $('bpInv').innerHTML=table(['الرقم','المورد','الإجمالي',''],inv.filter(x=>!x.paid).map(x=>tr([e(x.no),e(x.supplierName),n(x.total),'<button type="button" class="btn red" data-cancel="'+e(x.id)+'">إلغاء</button>'])));
+}
+async function loadStock(){
+  const sold=await get('sold30','sold');if(!sold)return;
+  const rows=products.map(p=>{const have=Number(p.qty)||0,min=Number(p.minQty)||0,s=sold[p.id]||0;
+    return{p,have,min,s,need:have<=min?Math.max(1,Math.ceil(Math.max(s,min*2)-have)):0}}).filter(x=>x.need);
+  const value=products.reduce((t,p)=>t+(Number(p.qty)||0)*(Number(p.cost)||0),0);
+  $('bpStockOut').innerHTML='<p><strong>قيمة المخزون بالتكلفة (علب كاملة): '+n(value)+' ج.م</strong></p><p class="who">الأصناف اللي وصلت للحد الأدنى. المقترح يغطي مبيعات 30 يوم أو ضعف الحد الأدنى، الأكبر فيهم.</p>'+table(['الصنف','الرصيد','الحد الأدنى','مبيعات 30 يوم','اطلب (علبة)'],rows.map(x=>tr([e(x.p.name),x.have,x.min,n(x.s),x.need])));
+}
+$('bpAdd').onclick=async()=>{
+  const r=await api('/api/pharmacy/quotes',{supplierId:$('bpSup').value,productId:$('bpProd').value,price:$('bpPrice').value,validUntil:$('bpUntil').value});
+  $('bpMsg').textContent=r.ok?'':(r.data.error||'تعذر الحفظ');if(r.ok){$('bpPrice').value='';loadBuy()}
+};
+$('bpInv').onclick=async ev=>{
+  const id=ev.target.dataset.cancel;if(!id)return;
+  const reason=prompt('سبب إلغاء الفاتورة؟ (هيتخصم رصيدها من المخزون)');if(!reason)return;
+  const r=await api('/api/pharmacy/purchases/cancel',{id,reason});
+  if(!r.ok)return alert(r.data.error||'تعذر الإلغاء');location.reload();
+};
+document.addEventListener('click',ev=>{
+  const t=ev.target.closest('[data-tab],#puRefresh');if(!t)return;
+  if(t.id==='puRefresh'||t.dataset.tab==='purch')setTimeout(loadBuy,200);
+  else if(t.dataset.tab==='stock')setTimeout(loadStock,200);
+});
+})();</script>
+</body>
 </html>
