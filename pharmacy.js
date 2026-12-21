@@ -127,6 +127,8 @@ export function createPharmacy(ctx) {
 
   let suppliers = readJson(SUPP, []);
   let purchases = readJson(PURCH, []);
+  const QUOTES = F("quotes.json");
+  let quotes = readJson(QUOTES, []);
   let supplierPayments = readJson(SPAY, []);
 
   const EXP = F("expenses.json");
@@ -891,6 +893,81 @@ export function createPharmacy(ctx) {
       for (const r of rows) { run = round2(run + r.debit - r.credit); r.balance = run; }
 
       json(res, 200, { supplier: s, balance: supplierBalance(s.id), rows });
+      return true;
+    }
+
+    /* ----- عروض أسعار الموردين ----- */
+    if (req.method === "GET" && url === "/api/pharmacy/quotes") {
+      if (!can("inventory_view", "inventory_edit")) return deny();
+      json(res, 200, { quotes: quotes.filter(q => q.pharmacyId === pid).slice(-500).reverse() });
+      return true;
+    }
+    if (req.method === "POST" && url === "/api/pharmacy/quotes") {
+      if (!can("inventory_edit")) return deny();
+      const b = await readBody(req);
+      const sup = mySuppliers().find(x => x.id === String(b.supplierId));
+      const p = mine().find(x => x.id === String(b.productId));
+      const price = round2(Number(b.price));
+      if (!sup || !p) return bad("اختار المورد والصنف.");
+      if (!(price > 0)) return bad("اكتب سعر صحيح.");
+      quotes.push({ id: rid8(), pharmacyId: pid, supplierId: sup.id, supplierName: sup.name,
+        productId: p.id, name: p.name, price,
+        validUntil: /^\d{4}-\d{2}-\d{2}$/.test(String(b.validUntil || "")) ? String(b.validUntil) : "",
+        at: new Date().toISOString(), by: c.u.name });
+      writeJson(QUOTES, quotes);
+      json(res, 200, { ok: true });
+      return true;
+    }
+    /* ----- إلغاء فاتورة شراء ----- */
+    if (req.method === "POST" && url === "/api/pharmacy/purchases/cancel") {
+      if (!can("inventory_edit")) return deny();
+      const b = await readBody(req);
+      const inv = myPurch().find(x => x.id === String(b.id) && x.type === "invoice");
+      const reason = String(b.reason || "").trim().slice(0, 150);
+      if (!inv || inv.cancelled) return bad("الفاتورة غير موجودة أو ملغاة بالفعل.");
+      if (!reason) return bad("اكتب سبب الإلغاء.");
+      if (inv.paid > 0) return bad("الفاتورة عليها مبلغ مدفوع، استخدم مرتجع الشراء.");
+      if (myPurch().some(x => x.type === "return" && x.sourceInvoiceId === inv.id))
+        return bad("الفاتورة عليها مرتجع، مينفعش تتلغي.");
+      const need = new Map();
+      for (const l of inv.items) {
+        const p = mine().find(x => x.id === l.productId);
+        if (!p) return bad(`الصنف ${l.name} غير موجود.`);
+        ensureProductWarehouse(p);
+        need.set(p, (need.get(p) || 0) + l.qty * upbOf(p));
+      }
+      for (const [p, u] of need) {
+        const inLots = lots.filter(x => x.pharmacyId === pid && x.productId === p.id && x.warehouseId === inv.warehouseId)
+          .reduce((t, x) => t + x.qty, 0);
+        if (intOr(p.warehouseStocks[inv.warehouseId]) < u || inLots < u)
+          return bad(`رصيد ${p.name} في المخزن أقل من كمية الفاتورة.`);
+      }
+      for (const [p, u] of need) {
+        p.warehouseStocks[inv.warehouseId] -= u;
+        adjustLots(p, inv.warehouseId, -u, "purchase_cancel");
+        syncProductTotal(p);
+        syncProductExpiry(p);
+        movement(p, "purchase_cancel", u, inv.warehouseId, { reference: inv.no, reason });
+      }
+      inv.cancelled = { at: new Date().toISOString(), by: c.u.name, reason, total: inv.total, items: inv.items };
+      inv.items = [];
+      inv.subtotal = inv.discount = inv.total = inv.due = 0;
+      writeJson(PRODUCTS, products);
+      writeJson(PURCH, purchases);
+      logEvent("purchase_cancel", c.u.id, `${inv.no} ${reason}`);
+      json(res, 200, { ok: true });
+      return true;
+    }
+    /* ----- مبيعات آخر 30 يوم (لاقتراح الطلبية) ----- */
+    if (req.method === "GET" && url === "/api/pharmacy/sold30") {
+      if (!can("inventory_view", "inventory_edit")) return deny();
+      const since = Date.now() - 30 * 864e5, sold = {};
+      for (const m of movements)
+        if (m.pharmacyId === pid && m.type === "sale" && new Date(m.at).getTime() >= since)
+          sold[m.productId] = (sold[m.productId] || 0) + m.qty;
+      const perBox = {};
+      for (const p of mine()) perBox[p.id] = (sold[p.id] || 0) / upbOf(p);
+      json(res, 200, { sold: perBox });
       return true;
     }
 
