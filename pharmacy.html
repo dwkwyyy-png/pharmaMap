@@ -534,7 +534,7 @@ body.rcp #receipt svg{max-width:100%}
 <label><input class="sfp" style="width:auto" type="checkbox" value="inventory_edit"/> تعديل المخزون</label>
 <label><input class="sfp" style="width:auto" type="checkbox" value="sales_view"/> عرض الفواتير</label>
 <label><input class="sfp" style="width:auto" type="checkbox" value="dashboard"/> لوحة التحكم</label>
-<label><input class="sfp" style="width:auto" type="checkbox" value="price_edit"/> تعديل السعر</label>
+<label><input class="sfp" style="width:auto" type="checkbox" value="price_edit"/> تعديل السعر</label><label><input class="sfp" style="width:auto" type="checkbox" value="driver"/> مندوب توصيل</label>
 <label><input class="sfp" style="width:auto" type="checkbox" value="customers"/> حسابات العملاء</label>
 <label><input class="sfp" style="width:auto" type="checkbox" value="finance"/> المصروفات والأرباح</label>
 <label><input class="sfp" style="width:auto" type="checkbox" value="reports"/> التقارير</label>
@@ -1029,7 +1029,7 @@ $('slMonth').onchange=runSearch;
 $('saleRows').onclick=e=>{const b=e.target.closest('[data-s]');if(b)printReceipt(sales.find(s=>s.id===b.dataset.s))};
 
 /* ---- الموظفين ---- */
-const PRESETS={seller:['pos'],pharmacist:['pos','inventory_view','sales_view','price_edit'],stock:['inventory_view','inventory_edit'],accountant:['finance','reports','customers','sales_view','inventory_view','dashboard']};
+const PRESETS={driver:['driver'],seller:['pos'],pharmacist:['pos','inventory_view','sales_view','price_edit'],stock:['inventory_view','inventory_edit'],accountant:['finance','reports','customers','sales_view','inventory_view','dashboard']};
 const setPerms=a=>document.querySelectorAll('.sfp').forEach(c=>c.checked=a.includes(c.value));
 $('sfRole').onchange=()=>setPerms(PRESETS[$('sfRole').value]);
 function resetStaff(){$('sfForm').reset();$('sfId').value='';$('sfUser').disabled=false;$('sfTitle').textContent='إضافة موظف';$('sfPassHint').textContent='';$('sfActive').checked=true;$('sfRate').value='';$('sfPin').value='';$('sfPinHint').textContent='';setPerms(PRESETS.seller)}
@@ -1908,6 +1908,7 @@ const MENU=[
   {t:'المرتجعات / الاستبدال',page:'qs',click:'qsRetBtn',kbd:'F7'},
   {t:'الفواتير المعلقة',page:'qs',click:'qsHoldsBtn',kbd:'F9'},
   {t:'تقارير المبيعات',page:'sales',h:'بحث في المبيعات'},
+  {t:'مندوبي التوصيل',page:'sales',sel:'#moDrv'},
   SEP,
   {t:'تسليم الشيفت',page:'shift',m:1}]},
  {id:'qs',label:'⚡ البيع السريع',owns:['qs'],items:[
@@ -1935,8 +1936,10 @@ const MENU=[
   {t:'المشتريات والموردين',page:'purch',m:1},
   {t:'فاتورة شراء / استلام بضاعة',page:'purch',sel:'#puInvBox'},
   {t:'مرتجع شراء',page:'purch',sel:'#puRetBox'},
+  {t:'طلب شراء تلقائي',page:'purch',sel:'#aoBox'},
   {t:'عروض أسعار الموردين',page:'purch',sel:'#bpQuote'},
   {t:'استحقاقات وتقرير الموردين',page:'purch',sel:'#bpDue'},
+  {t:'تعديل فاتورة شراء',page:'purch',sel:'#moEdit'},
   {t:'إلغاء فاتورة شراء',page:'purch',sel:'#bpCancel'},
   {t:'مقارنة أسعار الموردين',page:'purch',h:'مقارنة أسعار الموردين'},
   {t:'آخر فواتير الشراء والمرتجعات',page:'purch',h:'آخر فواتير الشراء والمرتجعات'}]},
@@ -1954,6 +1957,7 @@ const MENU=[
   {t:'سجل القيود',page:'exp',h:'السجل'},
   SEP,
   {t:'الأرباح والخسائر',page:'pnl',m:1},
+  {t:'السجل المالي',page:'pnl',sel:'#moLog'},
   {t:'قائمة الدخل',page:'pnl',h:'قائمة الدخل'},
   {t:'مؤشرات مالية سريعة',page:'pnl',h:'مؤشرات مالية'}]},
  {id:'staff',label:'👥 الموظفون',owns:['staff','att','pay'],items:[
@@ -2241,6 +2245,169 @@ document.addEventListener('click',ev=>{
   if(t.id==='puRefresh'||t.dataset.tab==='purch')setTimeout(loadBuy,200);
   else if(t.dataset.tab==='stock')setTimeout(loadStock,200);
 });
+})();</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>window.saveXlsx=(name,sheets)=>{if(!window.XLSX)return alert('تصدير Excel محتاج إنترنت أول مرة.');const wb=XLSX.utils.book_new();wb.Workbook={Views:[{RTL:true}]};sheets.forEach((rows,i)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'Sheet'+(i+1)));XLSX.writeFile(wb,name)};</script>
+<script id="dataTools">(()=>{
+const $=id=>document.getElementById(id);
+const save=(name,text,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'.repeat(type!=='application/json')+text],{type}));a.download=name;a.click()};
+const add=(title,html)=>{const d=document.createElement('div');d.className='panel';d.innerHTML='<h3>'+title+'</h3>'+html;$('p-set').appendChild(d)};
+add('النسخ الاحتياطي والاستعادة','<p class="who">نسخة تلقائية يومية عند استخدام النظام (آخر 14 يوم). نزّل نسخة على جهازك كل فترة.</p><select id="bkList"></select> <button class="btn light" type="button" id="bkShow">تحديث القائمة</button> <button class="btn" type="button" id="bkGet">تنزيل</button> <button class="btn light" type="button" id="bkCheck">فحص النسخة</button> <button class="btn red" type="button" id="bkRestore">استعادة</button><label>أو استعادة من ملف على جهازك</label><input type="file" id="bkFile" accept=".json"/>');
+add('استيراد أصناف من Excel','<p class="who">احفظ الملف بصيغة CSV UTF-8 بالأعمدة بالترتيب: الاسم، الباركود، الكمية (علب)، التكلفة، سعر البيع، الحد الأدنى، الصلاحية (2027-05-31). أول صف عناوين. الصنف الموجود بالفعل كميته بتزيد.</p><input type="file" id="imFile" accept=".csv"/><div class="err" id="imMsg"></div>');
+add('تصدير التقارير','<p class="who">افتح الصفحة المطلوبة، وبعدين ارجع هنا واختار الصيغة.</p><button class="btn" type="button" data-exp="pdf">PDF</button> <button class="btn" type="button" data-exp="word">Word</button> <button class="btn" type="button" data-exp="excel">Excel</button>');
+let last='dash';
+document.addEventListener('click',ev=>{const t=ev.target.closest('[data-tab]');if(t&&t.dataset.tab!=='set')last=t.dataset.tab});
+const list=async()=>{const r=await api('/api/pharmacy/backup');if(r.ok)$('bkList').innerHTML=r.data.files.map(f=>'<option>'+f.replace(/[<>&]/g,'')+'</option>').join('')};
+$('bkShow').onclick=list;
+$('bkCheck').onclick=async()=>{const r=await api('/api/pharmacy/backup/verify',{name:$('bkList').value});alert(r.ok?'النسخة مقروءة: '+r.data.products+' صنف، '+r.data.sales+' بيع، '+r.data.purchases+' شراء. تشغيلات بدون صنف: '+r.data.orphanLots+(r.data.checksum?'':' (نسخة قديمة بدون بصمة)'):r.data.error||'فشل الفحص')};
+$('bkGet').onclick=async()=>{const name=$('bkList').value;const r=await api('/api/pharmacy/backup/get',{name});if(r.ok)save(name,JSON.stringify(r.data.data),'application/json');else alert(r.data.error||'اختار نسخة')};
+const restore=async body=>{if(!confirm('كل بيانات الصيدلية الحالية هتتبدل بالنسخة دي. تكمل؟'))return;const r=await api('/api/pharmacy/backup/restore',body);if(r.ok)location.reload();else alert(r.data.error||'فشلت الاستعادة')};
+$('bkRestore').onclick=()=>$('bkList').value&&restore({name:$('bkList').value});
+$('bkFile').onchange=async ev=>{try{await restore({data:JSON.parse((await ev.target.files[0].text()).replace(/^\ufeff/,''))})}catch{alert('الملف مش صالح')}ev.target.value=''};
+const parse=t=>{const sep=t.split('\n')[0].includes(';')?';':',';const rows=[[]];let v='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=ch}else if(ch==='"')q=true;else if(ch===sep){rows.at(-1).push(v);v=''}else if(ch==='\n'){rows.at(-1).push(v);v='';rows.push([])}else if(ch!=='\r')v+=ch}rows.at(-1).push(v);return rows.filter(r=>r.some(x=>x.trim()))};
+$('imFile').onchange=async ev=>{
+  const items=parse((await ev.target.files[0].text()).replace(/^\ufeff/,'')).slice(1).map(([name,barcode,qty,cost,price,minQty,expiry])=>({name,barcode,qty,cost,price,minQty,expiry:(expiry||'').trim()}));
+  ev.target.value='';
+  if(!items.length||!confirm('استيراد '+items.length+' صنف؟'))return;
+  let done=0;
+  for(let i=0;i<items.length;i+=200){const r=await api('/api/pharmacy/receive',{items:items.slice(i,i+200)});if(!r.ok){$('imMsg').textContent=(r.data.error||'فشل الاستيراد')+' | اتسجل قبلها '+done+' صنف';return}done+=Math.min(200,items.length-i)}
+  alert('تم استيراد '+done+' صنف');location.reload();
+};
+document.querySelectorAll('[data-exp]').forEach(b=>b.onclick=()=>{
+  const sec=$('p-'+last).cloneNode(true);sec.querySelectorAll('button,input,select,textarea,label').forEach(x=>x.remove());
+  const html='<html dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Arial}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;text-align:right}th{background:#e6f0f2}thead{display:table-header-group}tr{break-inside:avoid}header{border-bottom:3px solid #123f4a;margin-bottom:16px}@page{size:A4;margin:14mm}</style></head><body><header><h1>PharmaMap</h1><p>تاريخ الإصدار: '+new Date().toLocaleString('ar-EG')+'</p></header>'+sec.innerHTML+'</body></html>';
+  if(b.dataset.exp==='excel'){
+    const sheets=[...sec.querySelectorAll('table')].map(tb=>[...tb.rows].map(r=>[...r.cells].map(c=>c.textContent.trim())));
+    if(!sheets.length)return alert('مفيش جداول في الصفحة دي');
+    return saveXlsx('report-'+last+'.xlsx',sheets);
+  }
+  if(b.dataset.exp==='word')return save('report-'+last+'.doc',html,'application/msword');
+  const w=window.open('','_blank');if(!w)return alert('اسمح بالنوافذ المنبثقة');w.document.write(html);w.document.close();w.focus();w.print();
+});
+})();</script>
+<script id="moreOps">(()=>{
+const $=id=>document.getElementById(id);
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const table=(h,rows)=>'<div class="wrap"><table><thead><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+(rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="'+h.length+'">مفيش بيانات</td></tr>')+'</tbody></table></div>';
+const panel=(page,id,title,html)=>{const d=document.createElement('div');d.className='panel';d.id=id;d.innerHTML='<h3>'+title+'</h3>'+html;$('p-'+page).appendChild(d)};
+panel('purch','moEdit','تعديل فاتورة شراء','<p class="who">تقدر تعدل الكمية والتكلفة. تقليل الكمية لازم يكون رصيدها لسه موجود.</p><select id="moSel"></select><div id="moForm"></div>');
+panel('sales','moDrv','مندوبي التوصيل وتسوية التحصيل','<div id="moDrvOut"></div>');
+panel('pnl','moLog','السجل المالي','<div id="moLogOut"></div>');
+panel('pnl','moAudit','سجل العمليات وسلامته','<div id="moAuditOut"></div>');
+$('spSup').closest('.row').insertAdjacentHTML('beforeend','<div><label>على فاتورة (اختياري)</label><select id="moPayInv"></select></div>');
+const baseApi=window.api;
+window.api=(u,body)=>baseApi(u,u==='/api/pharmacy/suppliers/pay'&&body?{...body,invoiceId:$('moPayInv').value}:body);
+async function payInvoices(){
+  const r=await baseApi('/api/pharmacy/purchases');if(!r.ok)return;
+  $('moPayInv').innerHTML='<option value="">الأقدم استحقاقاً أولاً</option>'+r.data.purchases.filter(x=>x.remaining>0&&x.supplierId===$('spSup').value).map(x=>'<option value="'+e(x.id)+'">'+e(x.no+' | '+x.remaining)+'</option>').join('');
+}
+$('spSup').addEventListener('change',payInvoices);$('moPayInv').addEventListener('focus',()=>{if($('moPayInv').options.length<2)payInvoices()});
+let invs=[];
+async function loadEdit(){
+  const r=await api('/api/pharmacy/purchases');if(!r.ok)return;
+  invs=r.data.purchases.filter(x=>x.type==='invoice'&&!x.cancelled);
+  $('moSel').innerHTML='<option value="">اختار الفاتورة</option>'+invs.map(x=>'<option value="'+e(x.id)+'">'+e(x.no+' | '+x.supplierName+' | '+x.total)+'</option>').join('');$('moForm').innerHTML='';
+}
+const field=(l,id,v,t='text')=>'<div><label>'+l+'</label><input id="'+id+'" type="'+t+'" value="'+e(v)+'"/></div>';
+$('moSel').onchange=()=>{
+  const x=invs.find(i=>i.id===$('moSel').value);if(!x){$('moForm').innerHTML='';return}
+  $('moForm').innerHTML='<div class="row">'+field('رقم فاتورة المورد','moNo',x.invoiceNo)+field('الاستحقاق','moDue',x.dueDate,'date')+field('الخصم','moDisc',x.discount,'number')+field('ملاحظة','moNote',x.note)+x.items.map(l=>field('كمية '+e(l.name)+' (علب)','',l.qty,'number').replace('id=""','class="moQty"')+field('تكلفة '+e(l.name)+' × '+l.qty,'',l.cost,'number').replace('id=""','class="moCost"')).join('')+field('سبب التعديل','moWhy','')+'</div><button class="btn" type="button" id="moSave">حفظ التعديل</button><div class="err" id="moMsg"></div>';
+  $('moSave').onclick=async()=>{
+    const r=await api('/api/pharmacy/purchases/edit',{id:x.id,invoiceNo:$('moNo').value,dueDate:$('moDue').value,discount:$('moDisc').value,note:$('moNote').value,reason:$('moWhy').value,qtys:[...document.querySelectorAll('.moQty')].map(i=>i.value),costs:[...document.querySelectorAll('.moCost')].map(i=>i.value)});
+    if(r.ok){alert('اتحفظ التعديل');loadEdit()}else $('moMsg').textContent=r.data.error||'تعذر الحفظ';
+  };
+};
+let orders=[];
+async function loadDrv(){
+  const [r,dr]=await Promise.all([api('/api/pharmacy/deliveries/custody'),api('/api/pharmacy/drivers')]);if(!r.ok||!dr.ok)return;
+  orders=r.data.deliveries;const by={};
+  orders.forEach(o=>{const d=o.delivery.driver;if(d){by[d]??={n:0,sum:0};by[d].n++;by[d].sum+=o.delivery.collected?0:Number(o.codAmount)||0}});
+  $('moDrvOut').innerHTML=table(['تسوية','الأوردر','العميل','التحصيل','المندوب'],orders.map(o=>[o.delivery.status!=='delivered'||o.delivery.collected||!(o.codAmount>0)?'لسه':'<input type="checkbox" data-pick="'+e(o.id)+'" data-sum="'+e(o.codAmount)+'"/>',e(o.invoiceNo),e(o.delivery.name),e(o.codAmount||0)+(o.delivery.collected?' (اتحصل)':''),o.delivery.status==='delivered'?e(o.delivery.driver):'<select data-drv="'+e(o.id)+'"><option value="">بدون مندوب</option>'+dr.data.drivers.map(d=>'<option value="'+e(d.id)+'"'+(d.id===o.delivery.driverId?' selected':'')+'>'+e(d.name)+'</option>').join('')+'</select>']))
+   +'<p class="who">المطلوب حسب المندوب: '+(Object.entries(by).map(([d,v])=>e(d)+': '+v.sum.toFixed(2)).join(' | ')||'لا يوجد')+'</p><button type="button" class="btn" data-settle="1">استلام مبالغ الأوردرات المختارة</button>';
+}
+$('moDrvOut').onchange=async ev=>{const id=ev.target.dataset.drv;if(!id)return;const r=await api('/api/pharmacy/deliveries/assign',{saleId:id,driverId:ev.target.value});if(!r.ok)alert(r.data.error||'تعذر الحفظ');loadDrv()};
+$('moDrvOut').onclick=async ev=>{
+  if(!ev.target.dataset.settle)return;
+  const picked=[...document.querySelectorAll('[data-pick]:checked')],sum=picked.reduce((t,i)=>t+Number(i.dataset.sum),0);
+  if(!picked.length||!confirm('استلمت '+sum.toFixed(2)+' ج.م؟ حالة الأوردرات مش هتتغير.'))return;
+  const r=await api('/api/pharmacy/deliveries/settle',{saleIds:picked.map(i=>i.dataset.pick)});
+  if(!r.ok)alert(r.data.error||'تعذرت التسوية');loadDrv();
+};
+async function loadLog(){
+  const a=await api('/api/pharmacy/audit');$('moAudit').hidden=!a.ok;
+  if(a.ok)$('moAuditOut').innerHTML='<p><strong>'+(a.data.ok?'✅ التسلسل سليم':'⚠️ السجل اتعدل')+'</strong> | '+a.data.count+' عملية</p><p class="who" dir="ltr">'+e(a.data.lastHash)+'</p>'+table(['التاريخ','المستخدم','العملية'],a.data.rows.map(x=>[e(x.at&&new Date(x.at).toLocaleString('ar-EG')),e(x.by),e(x.action)]));
+  const r=await api('/api/pharmacy/finlog');
+  $('moLog').hidden=!r.ok;if(r.ok)$('moLogOut').innerHTML=table(['التاريخ','العملية','المرجع','المبلغ','بواسطة','ملاحظة'],r.data.rows.map(x=>[e(x.at?new Date(x.at).toLocaleString('ar-EG'):''),e(x.type),e(x.ref),e(x.amount),e(x.by),e(x.note)]));
+}
+async function dueAlert(){
+  const b=await api('/api/pharmacy/purchases');if(!b.ok)return;
+  const soon=new Date(Date.now()+7*864e5).toLocaleDateString('en-CA');
+  const hits=b.data.purchases.filter(x=>x.remaining>0&&x.dueDate&&x.dueDate<=soon).map(x=>x.supplierName+' ('+x.no+'): '+x.remaining.toFixed(2)+' ج.م يوم '+x.dueDate);
+  if(!hits.length)return;
+  const d=document.createElement('div');d.className='panel';d.setAttribute('role','alert');d.innerHTML='<strong>⚠️ مستحقات موردين متأخرة أو خلال 7 أيام</strong><br>'+hits.map(e).join('<br>');$('p-dash').prepend(d);
+}
+const wait=setInterval(()=>{if(typeof ME!=='undefined'&&ME){clearInterval(wait);dueAlert()}},1000);
+const loaders={purch:loadEdit,sales:loadDrv,pnl:loadLog};
+document.addEventListener('click',ev=>{const t=ev.target.closest('[data-tab]');if(t&&loaders[t.dataset.tab])setTimeout(loaders[t.dataset.tab],200)});
+})();</script>
+<script id="driverView">(()=>{
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let box;
+async function load(){
+  const r=await api('/api/pharmacy/driver/orders');if(!r.ok)return;
+  const list=r.data.orders,sum=list.filter(o=>o.status==='delivered').reduce((t,o)=>t+o.amount,0);
+  box.innerHTML='<h2>أوردراتي</h2><p>العهدة اللي معاك: <strong>'+sum.toFixed(2)+' ج.م</strong></p><button class="btn light" data-re="1">تحديث</button> <button class="btn light" data-out="1">خروج</button>'
+    +(list.map(o=>'<div class="panel"><strong>'+e(o.invoiceNo)+' | '+e(o.name)+'</strong><p>'+e(o.address)+'</p><a href="tel:'+e(o.phone)+'">'+e(o.phone)+'</a><p>التحصيل: '+e(o.amount)+' ج.م</p>'+(o.status==='delivered'?'<p>اتسلم، في انتظار التسوية</p>':'<button class="btn" data-done="'+e(o.id)+'">تم التسليم</button>')+'</div>').join('')||'<p>مفيش أوردرات</p>');
+}
+const wait=setInterval(()=>{
+  if(typeof ME==='undefined'||!ME)return;clearInterval(wait);
+  if(ME.user.role!=='staff'||!ME.perms.includes('driver'))return;
+  box=document.createElement('div');box.style.cssText='position:fixed;inset:0;z-index:9999;overflow:auto;padding:16px;background:#f4f8f9;color:#123';
+  document.body.appendChild(box);
+  box.onclick=async ev=>{const d=ev.target.dataset;
+    if(d.out)return document.getElementById('logout').click();
+    if(d.done){if(!confirm('سلمت الأوردر للعميل؟'))return;const r=await api('/api/pharmacy/driver/delivered',{saleId:d.done});if(!r.ok)alert(r.data.error||'تعذر الحفظ')}
+    if(d.done||d.re)load();
+  };
+  load();
+},500);
+})();</script>
+<script id="autoOrder">(()=>{
+const $=id=>document.getElementById(id);
+const d=document.createElement('div');d.className='panel';d.id='aoBox';
+d.innerHTML='<h3>طلب شراء تلقائي</h3><p class="who">بيحسب من مبيعات آخر 30 يوم، ويقسم الطلب على الموردين. إنشاء الطلبية اقتراح بس ومش بيغير المخزون. زرار «استلام البضاعة» هو اللي بيسجل فاتورة شراء ويزود المخزون.</p><div class="row"><div><label>يكفي كام يوم</label><input id="aoDays" type="number" min="1" value="30"/></div></div><button type="button" class="btn" id="aoMake">إنشاء الطلبية</button> <button type="button" class="btn light" id="aoSave">تنزيل Excel</button><div id="aoOut"></div>';
+$('p-purch').appendChild(d);
+let rows=[];
+const e=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+$('aoMake').onclick=async()=>{
+  const [s,q,p]=await Promise.all([api('/api/pharmacy/sold30'),api('/api/pharmacy/quotes'),api('/api/pharmacy/purchases')]);
+  if(!s.ok||!q.ok||!p.ok)return alert('تعذر تحميل البيانات');
+  const days=Math.max(1,Number($('aoDays').value)||30),today=new Date().toLocaleDateString('en-CA');
+  rows=products.map(x=>{
+    const have=Number(x.qty)||0,min=Number(x.minQty)||0,need=Math.ceil((s.data.sold[x.id]||0)/30*days+min-have);
+    if(need<=0)return null;
+    const seen=new Set(),best=q.data.quotes.filter(k=>{if(k.productId!==x.id||(k.validUntil&&k.validUntil<today)||seen.has(k.supplierId))return false;seen.add(k.supplierId);return true}).sort((a,b)=>a.price-b.price)[0];
+    const last=p.data.purchases.find(i=>i.type==='invoice'&&(i.items||[]).some(l=>l.productId===x.id));
+    return Object.assign([best?.supplierName||last?.supplierName||'غير محدد',x.name,have,need,best?.price??last?.items.find(l=>l.productId===x.id).cost??''],{pid:x.id,sid:best?.supplierId||last?.supplierId||''});
+  }).filter(Boolean).sort((a,b)=>a[0].localeCompare(b[0]));
+  $('aoOut').innerHTML=rows.length?'<div class="wrap"><table><thead><tr><th>المورد</th><th>الصنف</th><th>الرصيد</th><th>المطلوب (علبة)</th><th>سعر تقديري</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+e(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p>مفيش أصناف محتاجة طلب.</p>';
+  const groups=[...new Map(rows.filter(r=>r.sid).map(r=>[r.sid,r[0]]))];
+  $('aoOut').insertAdjacentHTML('beforeend',groups.map(([id,name])=>'<div class="panel"><h3>فاتورة من '+e(name)+'</h3><p class="who">بعد ما البضاعة توصل، عدّل الكمية والسعر حسب فاتورة المورد. الكمية صفر يعني ما وصلش. بتتسجل آجل.</p>'+rows.filter(r=>r.sid===id).map(r=>'<div class="row" data-line="'+e(r.pid)+'"><div><label>'+e(r[1])+' (علب)</label><input class="aoQ" type="number" min="0" value="'+r[3]+'"/></div><div><label>سعر العلبة</label><input class="aoC" type="number" min="0" step="0.01" value="'+e(r[4])+'"/></div><div><label>الصلاحية</label><input class="aoX" type="date"/></div></div>').join('')+'<button type="button" class="btn" data-inv="'+e(id)+'">استلام البضاعة وتسجيل الفاتورة</button></div>').join(''));
+};
+$('aoOut').onclick=async ev=>{
+  const b=ev.target.closest('[data-inv]');if(!b)return;
+  const items=[...b.parentElement.querySelectorAll('[data-line]')].map(r=>({productId:r.dataset.line,qty:Number(r.querySelector('.aoQ').value),cost:r.querySelector('.aoC').value,expiry:r.querySelector('.aoX').value})).filter(i=>i.qty>0);
+  if(!items.length||items.some(i=>i.cost===''))return alert('اكتب الكمية والسعر');
+  if(!confirm('البضاعة وصلت؟ الفاتورة هتزود المخزون.'))return;
+  b.disabled=true;
+  const r=await api('/api/pharmacy/purchases',{supplierId:b.dataset.inv,items:items.map(i=>({...i,cost:Number(i.cost)})),paid:0});
+  if(!r.ok){b.disabled=false;return alert(r.data.error||'تعذر التسجيل')}
+  b.textContent='اتسجلت ✅';
+};
+$('aoSave').onclick=()=>{
+  if(!rows.length)return alert('أنشئ الطلبية الأول');
+  saveXlsx('purchase-order.xlsx',[[['المورد','الصنف','الرصيد','المطلوب','سعر تقديري'],...rows.map(r=>[...r])]]);
+};
 })();</script>
 </body>
 </html>
