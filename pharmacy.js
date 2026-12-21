@@ -1,9 +1,11 @@
 import path from "node:path";
+import fs from "node:fs";
 import crypto from "node:crypto";
 
-const PERMS = ["pos", "inventory_view", "inventory_edit", "sales_view", "price_edit", "dashboard", "staff", "finance", "reports", "customers"];
+const PERMS = ["pos", "inventory_view", "inventory_edit", "sales_view", "price_edit", "dashboard", "staff", "finance", "reports", "customers", "driver"];
 const PRESETS = {
   seller: ["pos"],
+  driver: ["driver"],
   pharmacist: ["pos", "inventory_view", "sales_view", "price_edit"],
   stock: ["inventory_view", "inventory_edit"],
   accountant: ["finance", "reports", "customers", "sales_view", "inventory_view", "dashboard"]
@@ -216,6 +218,106 @@ export function createPharmacy(ctx) {
 
     const pid = c.pharmacyId;
     const can = (...p) => p.some(x => c.perms.includes(x));
+    const driverList = () => getUsers().filter(u => u.role === "staff" && u.pharmacyId === pid && u.active !== false && (u.permissions || []).includes("driver"));
+
+    /* ----- سجل العمليات المتسلسل (يكشف التلاعب) ----- */
+    const auditFile = path.join(DATA_DIR, "audit", String(pid).replace(/[^\w-]/g, "") + (process.env.AUDIT_SECRET ? ".signed.jsonl" : ".jsonl"));
+    const sha = t => (process.env.AUDIT_SECRET ? crypto.createHmac("sha256", process.env.AUDIT_SECRET) : crypto.createHash("sha256")).update(t).digest("hex");
+    const auditRows = () => fs.existsSync(auditFile) ? fs.readFileSync(auditFile, "utf8").split("\n").filter(Boolean) : [];
+    if (req.method === "POST") res.on?.("finish", () => {
+      if (res.statusCode !== 200) return;
+      try {
+        const last = auditRows().at(-1);
+        const row = { at: new Date().toISOString(), by: c.u.name, userId: c.u.id, action: url, prev: last ? JSON.parse(last).hash : "" };
+        row.hash = sha(JSON.stringify(row));
+        fs.mkdirSync(path.dirname(auditFile), { recursive: true });
+        fs.appendFileSync(auditFile, JSON.stringify(row) + "\n");
+        if (process.env.AUDIT_WEBHOOK) fetch(process.env.AUDIT_WEBHOOK, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pharmacyId: pid, at: row.at, hash: row.hash, prev: row.prev }) })
+          .then(r => { if (!r.ok) console.error("audit webhook", r.status); }).catch(e => console.error("audit webhook", e.message));
+      } catch (e) { console.error("audit failed", e.message); }
+    });
+    if (!c.isOwner && c.perms.length === 1 && c.perms[0] === "driver" &&
+        url !== "/api/pharmacy/me" && !url.startsWith("/api/pharmacy/driver/")) { json(res, 403, { error: "غير مسموح لحساب المندوب." }); return true; }
+    if (req.method === "GET" && url === "/api/pharmacy/audit") {
+      if (!c.isOwner) { json(res, 403, { error: "غير مسموح." }); return true; }
+      let prev = "", ok = true;
+      const rows = auditRows().map(line => {
+        try {
+          const { hash, ...row } = JSON.parse(line);
+          if (row.prev !== prev || sha(JSON.stringify(row)) !== hash) ok = false;
+          prev = hash;
+          return row;
+        } catch { ok = false; return {}; }
+      });
+      json(res, 200, { ok, signed: !!process.env.AUDIT_SECRET, external: !!process.env.AUDIT_WEBHOOK, count: rows.length, lastHash: prev, rows: rows.slice(-300).reverse() });
+      return true;
+    }
+
+    /* ----- نسخ احتياطي واستعادة ----- */
+    const stores = () => ({
+      products: [products, PRODUCTS], sales: [sales, SALES], attendance: [attendance, ATT], shifts: [shifts, SHIFTS],
+      adjustments: [adjustments, ADJ], receivings: [receivings, RECV], customers: [customers, CUST], holds: [holds, HOLDS],
+      returns: [returns, RETURNS], collections: [collections, COLLECT], warehouses: [warehouses, WH], movements: [movements, MOV],
+      lots: [lots, LOTS], stocktakes: [stocktakes, COUNTS], suppliers: [suppliers, SUPP], purchases: [purchases, PURCH],
+      quotes: [quotes, QUOTES], supplierPayments: [supplierPayments, SPAY], expenses: [expenses, EXP]
+    });
+    const bdir = pid ? path.join(DATA_DIR, "backups", String(pid).replace(/[^\w-]/g, "")) : "";
+    const snapshot = () => Object.fromEntries(Object.entries(stores()).map(([k, [a]]) => [k, a.filter(x => x.pharmacyId === pid)]));
+    const saveBackup = name => {
+      fs.mkdirSync(bdir, { recursive: true });
+      const text = JSON.stringify(snapshot());
+      fs.writeFileSync(path.join(bdir, name), text);
+      fs.writeFileSync(path.join(bdir, name + ".sha256"), crypto.createHash("sha256").update(text).digest("hex"));
+      fs.readdirSync(bdir).filter(n => n.startsWith("auto-") && n.endsWith(".json")).sort().slice(0, -14).forEach(n => { fs.unlinkSync(path.join(bdir, n)); fs.rmSync(path.join(bdir, n + ".sha256"), { force: true }); });
+    };
+    if (pid) try {
+      const name = `auto-${new Date().toISOString().slice(0, 10)}.json`;
+      if (!fs.existsSync(path.join(bdir, name))) saveBackup(name);
+    } catch (e) { console.error("backup failed", e.message); }
+
+    if (url.startsWith("/api/pharmacy/backup")) {
+      if (!c.isOwner) { json(res, 403, { error: "غير مسموح." }); return true; }
+      if (req.method === "GET") {
+        json(res, 200, { files: fs.existsSync(bdir) ? fs.readdirSync(bdir).filter(n => n.endsWith(".json")).sort().reverse() : [] });
+        return true;
+      }
+      const b = await readBody(req);
+      const file = path.join(bdir, path.basename(String(b.name || "-")));
+      const intact = () => !fs.existsSync(file + ".sha256") ||
+        crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") === fs.readFileSync(file + ".sha256", "utf8").trim();
+      if (url === "/api/pharmacy/backup/verify") {
+        if (!fs.existsSync(file)) { json(res, 400, { error: "النسخة غير موجودة." }); return true; }
+        if (!intact()) { json(res, 400, { error: "النسخة تالفة أو متعدلة." }); return true; }
+        let data; try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch { { json(res, 400, { error: "الملف تالف." }); return true; } }
+        const missing = Object.keys(stores()).filter(k => !Array.isArray(data[k]));
+        if (missing.length) { json(res, 400, { error: "أقسام ناقصة: " + missing.join(", ") }); return true; }
+        const ids = new Set(data.products.map(x => x.id));
+        json(res, 200, { products: data.products.length, sales: data.sales.length, purchases: data.purchases.length,
+          checksum: fs.existsSync(file + ".sha256"), orphanLots: data.lots.filter(x => !ids.has(x.productId)).length });
+        return true;
+      }
+      if (url === "/api/pharmacy/backup/get") {
+        if (!fs.existsSync(file)) { json(res, 400, { error: "النسخة غير موجودة." }); return true; }
+        json(res, 200, { data: JSON.parse(fs.readFileSync(file, "utf8")) });
+        return true;
+      }
+      if (url === "/api/pharmacy/backup/restore") {
+        if (!b.data && fs.existsSync(file) && !intact()) { json(res, 400, { error: "النسخة تالفة أو متعدلة." }); return true; }
+        const data = b.data || (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null);
+        const all = Object.entries(stores());
+        if (!data || !all.every(([k]) => k === "quotes" || Array.isArray(data[k]))) { json(res, 400, { error: "ملف النسخة غير صالح." }); return true; }
+        saveBackup(`before-restore-${Date.now()}.json`);
+        for (const [k, [a, f]] of all) {
+          for (let i = a.length - 1; i >= 0; i--) if (a[i].pharmacyId === pid) a.splice(i, 1);
+          for (const row of data[k] || []) a.push({ ...row, pharmacyId: pid });
+          writeJson(f, a);
+        }
+        logEvent("backup_restore", c.u.id, path.basename(file));
+        json(res, 200, { ok: true });
+        return true;
+      }
+    }
     const deny = () => {
       json(res, 403, { error: "ليس لديك صلاحية." });
       return true;
@@ -858,7 +960,7 @@ export function createPharmacy(ctx) {
       if (method === "cash") ensureShift(); // الدفع النقدي بيتخصم من خزنة الوردية الحالية
 
       supplierPayments.push({
-        id: rid8(), pharmacyId: pid, supplierId: s.id, supplierName: s.name,
+        id: rid8(), pharmacyId: pid, supplierId: s.id, supplierName: s.name, invoiceId: String(b.invoiceId || ""),
         amount, method, note: String(b.note || "").trim().slice(0, 100),
         at: new Date().toISOString(), by: c.u.name, byId: c.u.id
       });
@@ -894,6 +996,163 @@ export function createPharmacy(ctx) {
 
       json(res, 200, { supplier: s, balance: supplierBalance(s.id), rows });
       return true;
+    }
+
+    /* ----- تعديل فاتورة شراء ----- */
+    if (req.method === "POST" && url === "/api/pharmacy/purchases/edit") {
+      if (!can("inventory_edit")) return deny();
+      const b = await readBody(req);
+      const inv = myPurch().find(x => x.id === String(b.id) && x.type === "invoice");
+      const reason = String(b.reason || "").trim().slice(0, 150);
+      if (!inv || inv.cancelled) return bad("الفاتورة غير متاحة للتعديل.");
+      if (!reason) return bad("اكتب سبب التعديل.");
+      const costs = (inv.items || []).map((l, i) => Number((b.costs || [])[i] ?? l.cost));
+      const discount = round2(Number(b.discount || 0));
+      const qtys = (inv.items || []).map((l, i) => Number((b.qtys || [])[i] ?? l.qty));
+      if (qtys.some(x => !Number.isInteger(x) || x < 1)) return bad("الكمية لازم تكون رقم صحيح أكبر من صفر.");
+      if (costs.some(x => !(x >= 0)) || !(discount >= 0)) return bad("السعر أو الخصم غير صحيح.");
+      const subtotal = round2(inv.items.reduce((t, l, i) => t + qtys[i] * costs[i], 0));
+      const total = round2(subtotal - discount);
+      const moneyChanged = qtys.some((x, i) => x !== inv.items[i].qty) || total !== inv.total || costs.some((x, i) => x !== inv.items[i].cost);
+      if (moneyChanged && myPurch().some(x => x.type === "return" && x.sourceInvoiceId === inv.id))
+        return bad("الفاتورة عليها مرتجع، مينفعش تعدل المبالغ.");
+      if (total < 0 || total < inv.paid) return bad("الإجمالي الجديد أقل من المدفوع.");
+      /* تخطيط حركة المخزون بالكامل قبل أي تعديل */
+      const plan = [], lotLeft = new Map(), stockLeft = new Map();
+      for (let i = 0; i < inv.items.length; i++) {
+        const l = inv.items[i], diff = qtys[i] - l.qty;
+        if (!diff) continue;
+        const p = mine().find(x => x.id === l.productId);
+        if (!p) return bad(`الصنف ${l.name} غير موجود.`);
+        ensureProductWarehouse(p);
+        const units = diff * upbOf(p), take = [];
+        const have = (stockLeft.get(p) ?? intOr(p.warehouseStocks[inv.warehouseId])) + units;
+        if (have < 0) return bad(`رصيد ${l.name} أقل من الكمية المطلوب خصمها.`);
+        stockLeft.set(p, have);
+        if (units < 0) {
+          let need = -units;
+          const match = lots.filter(x => x.pharmacyId === pid && x.productId === p.id && x.warehouseId === inv.warehouseId &&
+            (x.batchNo || "") === (l.batchNo || "") && (x.expiry || "") === (l.expiry || "") && (x.ref === inv.no || l.batchNo))
+            .sort((a, b) => (b.ref === inv.no) - (a.ref === inv.no));
+          for (const lot of match) {
+            const left = lotLeft.get(lot) ?? lot.qty, n = Math.min(left, need);
+            if (n > 0) { take.push([lot, n]); lotLeft.set(lot, left - n); need -= n; }
+          }
+          if (need) return bad(`جزء من تشغيلة ${l.name} اتباع أو اتحول، مينفعش تقلل الكمية للرقم ده.`);
+        }
+        plan.push({ p, l, units, take });
+      }
+      const before = { qtys: inv.items.map(l => l.qty), invoiceNo: inv.invoiceNo, dueDate: inv.dueDate, note: inv.note, discount: inv.discount, total: inv.total, costs: inv.items.map(l => l.cost) };
+      for (const { p, l, units, take } of plan) {
+        p.warehouseStocks[inv.warehouseId] = intOr(p.warehouseStocks[inv.warehouseId]) + units;
+        if (units > 0) adjustLots(p, inv.warehouseId, units, "purchase", l.expiry, l.cost, inv.no, l.batchNo);
+        else for (const [lot, n] of take) lot.qty -= n;
+        syncProductTotal(p);
+        syncProductExpiry(p);
+        movement(p, units > 0 ? "purchase_edit_add" : "purchase_edit_remove", Math.abs(units), inv.warehouseId, { reference: inv.no, reason });
+      }
+      inv.items.forEach((l, i) => { l.qty = qtys[i]; l.cost = round2(costs[i]); l.lineTotal = round2(l.qty * l.cost); });
+      Object.assign(inv, { subtotal, discount, total, due: round2(total - inv.paid),
+        invoiceNo: String(b.invoiceNo || "").trim().slice(0, 40), note: String(b.note || "").trim().slice(0, 150),
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.dueDate || "")) ? String(b.dueDate) : "" });
+      (inv.edits ||= []).push({ at: new Date().toISOString(), by: c.u.name, reason, before });
+      for (const l of inv.items) {
+        for (const lot of lots)
+          if (lot.pharmacyId === pid && lot.productId === l.productId && lot.ref === inv.no &&
+              (lot.batchNo || "") === (l.batchNo || "") && (lot.expiry || "") === (l.expiry || "")) lot.cost = l.cost;
+        const newer = myPurch().some(x => x !== inv && x.type === "invoice" && x.at > inv.at && (x.items || []).some(i => i.productId === l.productId));
+        const p = mine().find(x => x.id === l.productId);
+        if (p && !newer) p.cost = l.cost;
+      }
+      writeJson(LOTS, lots);
+      writeJson(PRODUCTS, products);
+      writeJson(PURCH, purchases);
+      logEvent("purchase_edit", c.u.id, `${inv.no} ${reason}`);
+      json(res, 200, { ok: true });
+      return true;
+    }
+    /* ----- تعيين مندوب لأوردر ----- */
+    if (req.method === "POST" && url === "/api/pharmacy/deliveries/assign") {
+      if (!can("pos")) return deny();
+      const b = await readBody(req);
+      const sale = sales.find(x => x.pharmacyId === pid && x.id === String(b.saleId) && x.type === "delivery");
+      if (!sale || !sale.delivery || sale.delivery.status === "delivered") return bad("الأوردر غير متاح.");
+      const driver = driverList().find(u => u.id === String(b.driverId));
+      if (b.driverId && !driver) return bad("المندوب غير موجود.");
+      sale.delivery.driverId = driver ? driver.id : "";
+      sale.delivery.driver = driver ? driver.name : "";
+      writeJson(SALES, sales);
+      json(res, 200, { ok: true });
+      return true;
+    }
+    /* ----- تسوية عهدة السائق بدون تغيير حالة الطلبات ----- */
+    if (req.method === "POST" && url === "/api/pharmacy/deliveries/settle") {
+      if (!can("pos")) return deny();
+      const b = await readBody(req);
+      const ids = new Set(Array.isArray(b.saleIds) ? b.saleIds.map(String) : []);
+      const list = sales.filter(x => x.pharmacyId === pid && ids.has(x.id) && x.type === "delivery" && x.delivery && x.delivery.status === "delivered" && !x.delivery.collected && x.codAmount > 0);
+      if (!list.length) return bad("مفيش مبالغ للتسوية.");
+      ensureShift();
+      for (const x of list) {
+        collections.push({ id: rid8(), pharmacyId: pid, type: "cod", saleId: x.id, invoiceNo: x.invoiceNo, amount: x.codAmount,
+          method: "cash", createdAt: new Date().toISOString(), by: c.u.id, byName: c.u.name, driver: x.delivery.driver || "" });
+        x.delivery.collected = true;
+      }
+      writeJson(COLLECT, collections);
+      writeJson(SALES, sales);
+      json(res, 200, { ok: true });
+      return true;
+    }
+    /* ----- السجل المالي (للمالك) ----- */
+    if (req.method === "GET" && url === "/api/pharmacy/finlog") {
+      if (!c.isOwner) return deny();
+      const rows = [], add = (at, type, ref, amount, by, note = "") => rows.push({ at, type, ref, amount, by, note });
+      const own = a => a.filter(x => x.pharmacyId === pid);
+      own(sales).forEach(x => add(x.at || x.createdAt, "بيع", x.invoiceNo, x.total, x.byName || x.by));
+      own(returns).forEach(x => add(x.at || x.createdAt, "مرتجع بيع", x.invoiceNo, x.total ?? x.amount, x.byName || x.by));
+      own(collections).forEach(x => add(x.createdAt || x.at, "تحصيل", x.invoiceNo, x.amount, x.byName || x.by));
+      own(expenses).forEach(x => add(x.at, x.kind === "income" ? "إيراد" : "مصروف", x.category, x.amount, x.byName, x.note));
+      own(supplierPayments).forEach(x => add(x.at, "دفعة مورد", x.supplierName, x.amount, x.by, x.note));
+      myPurch().forEach(x => {
+        add(x.at, x.type === "return" ? "مرتجع شراء" : "فاتورة شراء", x.no, x.cancelled ? x.cancelled.total : x.total, x.by);
+        if (x.cancelled) add(x.cancelled.at, "إلغاء شراء", x.no, x.cancelled.total, x.cancelled.by, x.cancelled.reason);
+        (x.edits || []).forEach(d => add(d.at, "تعديل شراء", x.no, x.total, d.by, `${d.reason} (الإجمالي قبل: ${d.before.total})`));
+      });
+      rows.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      json(res, 200, { rows: rows.slice(0, 1000) });
+      return true;
+    }
+    /* ----- المندوبين ----- */
+        if (req.method === "GET" && url === "/api/pharmacy/drivers") {
+      if (!can("pos")) return deny();
+      json(res, 200, { drivers: driverList().map(u => ({ id: u.id, name: u.name })) });
+      return true;
+    }
+    if (req.method === "GET" && url === "/api/pharmacy/deliveries/custody") {
+      if (!can("pos")) return deny();
+      json(res, 200, { deliveries: sales.filter(x => x.pharmacyId === pid && x.type === "delivery" && x.delivery &&
+        (x.delivery.status !== "delivered" || (!x.delivery.collected && x.codAmount > 0))).reverse() });
+      return true;
+    }
+    if (url.startsWith("/api/pharmacy/driver/")) {
+      if (!can("driver")) return deny();
+      const own = x => x.pharmacyId === pid && x.type === "delivery" && x.delivery && x.delivery.driverId === c.u.id;
+      if (req.method === "GET" && url === "/api/pharmacy/driver/orders") {
+        json(res, 200, { orders: sales.filter(x => own(x) && (x.delivery.status !== "delivered" || (!x.delivery.collected && x.codAmount > 0)))
+          .map(x => ({ id: x.id, invoiceNo: x.invoiceNo, name: x.delivery.name, phone: x.delivery.phone, address: x.delivery.address,
+            status: x.delivery.status, amount: x.delivery.collected ? 0 : x.codAmount || 0 })) });
+        return true;
+      }
+      if (req.method === "POST" && url === "/api/pharmacy/driver/delivered") {
+        const b = await readBody(req);
+        const sale = sales.find(x => own(x) && x.id === String(b.saleId));
+        if (!sale || sale.delivery.status === "delivered") return bad("الأوردر غير متاح.");
+        sale.delivery.status = "delivered";
+        sale.delivery.deliveredAt = new Date().toISOString();
+        writeJson(SALES, sales);
+        json(res, 200, { ok: true });
+        return true;
+      }
     }
 
     /* ----- عروض أسعار الموردين ----- */
@@ -973,7 +1232,19 @@ export function createPharmacy(ctx) {
 
     if (req.method === "GET" && url === "/api/pharmacy/purchases") {
       if (!can("inventory_view", "inventory_edit")) return deny();
-      json(res, 200, { purchases: myPurch().slice(-200).reverse() });
+      const rest = new Map(), key = x => x.dueDate || x.at;
+      for (const sup of mySuppliers()) {
+        const invs = myPurch().filter(x => x.supplierId === sup.id && x.type === "invoice").sort((a, b) => key(a).localeCompare(key(b)));
+        invs.forEach(x => rest.set(x.id, x.due));
+        let pool = myPurch().filter(x => x.supplierId === sup.id && x.type === "return" && x.settle === "credit").reduce((t, x) => t + x.total, 0);
+        const apply = (x, amount) => { const used = Math.min(rest.get(x.id), amount); rest.set(x.id, round2(rest.get(x.id) - used)); return round2(amount - used); };
+        for (const pay of myPays().filter(x => x.supplierId === sup.id)) {
+          const target = invs.find(x => x.id === pay.invoiceId);
+          pool = round2(pool + (target ? apply(target, pay.amount) : pay.amount));
+        }
+        for (const x of invs) pool = apply(x, pool);
+      }
+      json(res, 200, { purchases: myPurch().slice(-200).reverse().map(x => ({ ...x, remaining: rest.get(x.id) ?? 0 })) });
       return true;
     }
 
@@ -2689,7 +2960,7 @@ export function createPharmacy(ctx) {
       if (status === "delivered") {
         s.delivery.deliveredAt = new Date().toISOString();
 
-        if (s.codAmount > 0 && !s.delivery.collected) {
+        if (s.codAmount > 0 && !s.delivery.collected && !s.delivery.driver) {
           ensureShift();
 
           collections.push({
