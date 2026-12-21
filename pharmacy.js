@@ -136,6 +136,10 @@ export function createPharmacy(ctx) {
   const EXP = F("expenses.json");
   let expenses = readJson(EXP, []);
 
+  const BRANCHES = F("branches.json");
+  let branches = readJson(BRANCHES, []);
+  const ownerOf = id => (branches.find(x => x.id === id) || {}).ownerId || id;
+
   function who(req) {
     const u = userFromReq(req);
     if (!u) return null;
@@ -144,11 +148,14 @@ export function createPharmacy(ctx) {
       if (u.ownerApproved === false) {
         return { u, pharmacyId: null, perms: [], isOwner: false, pending: true };
       }
-      return { u, pharmacyId: u.id, perms: PERMS, isOwner: true };
+      const br = String((req.headers || {})["x-branch"] || "") || u.id;
+      if (br !== u.id && !branches.some(x => x.id === br && x.ownerId === u.id))
+        return { u, pharmacyId: null, perms: [], isOwner: false, badBranch: true };
+      return { u, pharmacyId: br, perms: PERMS, isOwner: true };
     }
 
     if (u.role === "staff") {
-      const owner = getUsers().find(x => x.id === u.pharmacyId);
+      const owner = getUsers().find(x => x.id === ownerOf(u.pharmacyId));
       if (!owner || owner.banned) return null;
 
       if (u.active === false) {
@@ -211,7 +218,8 @@ export function createPharmacy(ctx) {
           : c.disabled
             ? "تم إيقاف حسابك. كلّم مدير الصيدلية."
             : "هذا الحساب ليس حساب صيدلية.",
-        pending: !!c.pending
+        pending: !!c.pending,
+        badBranch: !!c.badBranch
       });
       return true;
     }
@@ -660,8 +668,24 @@ export function createPharmacy(ctx) {
       json(res, 200, {
         user: { name: c.u.name, role: c.isOwner ? "owner" : "staff" },
         perms: c.perms,
+        branch: pid,
+        branches: c.isOwner ? [{ id: c.u.id, name: (pharmacies[c.u.id] || {}).name || "الفرع الرئيسي" },
+          ...branches.filter(x => x.ownerId === c.u.id).map(x => ({ id: x.id, name: (pharmacies[x.id] || {}).name || x.name }))] : [],
         pharmacy: pharmacies[pid] || { name: "صيدليتي", phone: "", address: "" }
       });
+      return true;
+    }
+
+    if (req.method === "POST" && url === "/api/pharmacy/branches/add") {
+      if (!c.isOwner) return deny();
+      const name = String((await readBody(req)).name || "").trim().slice(0, 80);
+      if (!name) { json(res, 400, { error: "اكتب اسم الفرع." }); return true; }
+      const id = "br_" + crypto.randomBytes(8).toString("hex");
+      branches.push({ id, ownerId: c.u.id, name });
+      pharmacies[id] = { name, phone: "", address: "" };
+      writeJson(BRANCHES, branches);
+      writeJson(PHARM, pharmacies);
+      json(res, 200, { ok: true, id });
       return true;
     }
 
@@ -1630,6 +1654,65 @@ export function createPharmacy(ctx) {
       return true;
     }
 
+    if (req.method === "POST" && url === "/api/pharmacy/branches/transfer") {
+      if (!c.isOwner) return deny();
+      const b = await readBody(req);
+      const to = String(b.to || ""), n = Number(b.qty);
+      if (to === pid || !(to === c.u.id || branches.some(x => x.id === to && x.ownerId === c.u.id))) return bad("اختار فرع تاني.");
+      const p = mine().find(x => x.id === String(b.productId));
+      if (!p || !Number.isInteger(n) || n < 1) return bad("اختار الصنف وعدد علب صحيح.");
+      const size = upbOf(p), units = n * size, src = b.fromWarehouse
+        ? myWarehouses().find(x => x.id === String(b.fromWarehouse)) : defaultWarehouse(), today = new Date().toISOString().slice(0, 10);
+      if (!src) return bad("المخزن المصدر غير موجود.");
+      if (b.toWarehouse && !warehouses.some(x => x.id === String(b.toWarehouse) && x.pharmacyId === to)) return bad("المخزن المستلم غير موجود.");
+      ensureProductWarehouse(p);
+      const usable = lots.filter(l => l.pharmacyId === pid && l.productId === p.id && l.warehouseId === src.id && (!l.expiry || l.expiry >= today))
+        .reduce((t, l) => t + intOr(l.qty), 0);
+      if (Math.min(usable, warehouseUnits(p, src.id)) < units) return bad("الرصيد الصالح في المخزن المختار مش كفاية.");
+      let q = products.find(x => x.pharmacyId === to && (codesOf(p).some(k => hasCode(x, k)) || x.name === p.name));
+      if (q && upbOf(q) !== size) return bad("الصنف في الفرع التاني متسجل بعبوة مختلفة. وحّد العبوة الأول.");
+
+      let w = warehouses.find(x => x.pharmacyId === to && x.isDefault) || warehouses.find(x => x.pharmacyId === to);
+      if (!w) {
+        w = { id: rid8(), pharmacyId: to, name: "المخزن الرئيسي", code: "MAIN", isDefault: true, createdAt: new Date().toISOString() };
+        warehouses.push(w);
+      }
+      const main = w;
+      if (b.toWarehouse) w = warehouses.find(x => x.id === String(b.toWarehouse) && x.pharmacyId === to);
+      const lot = (productId, a) => lots.push({ id: rid8(), pharmacyId: to, productId, warehouseId: w.id, qty: a.qty, expiry: a.expiry || "",
+        cost: Number(a.cost) || 0, batchNo: a.batchNo || "", receivedAt: new Date().toISOString(), source: "branch_transfer" });
+      if (!q) {
+        q = { ...p, id: rid8(), pharmacyId: to, qty: 0, loose: 0, warehouseStocks: { [w.id]: 0 }, expiry: "", createdAt: new Date().toISOString() };
+        delete q.openingBatchNo;
+        products.push(q);
+      } else if (!q.warehouseStocks) {
+        q.warehouseStocks = { [main.id]: stockUnits(q) };
+        if (stockUnits(q) > 0 && !lots.some(l => l.pharmacyId === to && l.productId === q.id))
+        {
+          lot(q.id, { qty: stockUnits(q), expiry: q.expiry, cost: q.cost });
+          lots[lots.length - 1].warehouseId = main.id;
+        }
+      }
+
+      const parts = consumeLots(p, src.id, units);
+      const moved = Array.isArray(parts) ? parts : parts.allocations;
+      p.warehouseStocks[src.id] -= units;
+      syncProductTotal(p);
+      syncProductExpiry(p);
+      moved.forEach(a => lot(q.id, a));
+      q.warehouseStocks[w.id] = intOr(q.warehouseStocks[w.id]) + units;
+      setStockUnits(q, Object.values(q.warehouseStocks).reduce((t, v) => t + intOr(v), 0));
+      q.expiry = lots.filter(l => l.pharmacyId === to && l.productId === q.id && l.qty > 0 && l.expiry).map(l => l.expiry).sort()[0] || "";
+      movements.push({ id: rid8(), pharmacyId: to, productId: q.id, productName: q.name, type: "branch_transfer_in", qty: units,
+        warehouseId: w.id, fromBranch: pid, by: c.u.id, byName: c.u.name, at: new Date().toISOString() });
+      writeJson(PRODUCTS, products);
+      writeJson(LOTS, lots);
+      writeJson(WH, warehouses);
+      movement(p, "branch_transfer_out", units, src.id, { toBranch: to });
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     if (req.method === "GET" && url === "/api/pharmacy/stocktake") {
       if (!can("inventory_view", "inventory_edit")) return deny();
 
@@ -1701,6 +1784,9 @@ export function createPharmacy(ctx) {
         return bad("الكمية المدخلة غير صحيحة.");
       }
 
+      /* المقارنة برصيد النظام لحظة العد، مش لحظة فتح الجلسة */
+      const counted = mine().find(x => x.id === row.productId);
+      if (counted) row.systemQty = warehouseUnits(counted, st.warehouseId);
       row.countedQty = qty;
       row.difference = qty - row.systemQty;
       st.updatedAt = new Date().toISOString();
@@ -1726,6 +1812,11 @@ export function createPharmacy(ctx) {
         return bad("لازم تدخل الكمية الفعلية لكل الأصناف قبل اعتماد الجرد.");
       }
 
+      for (const row of st.rows) {
+        const p = mine().find(x => x.id === row.productId);
+        if (p && warehouseUnits(p, st.warehouseId) + row.difference < 0)
+          return bad("رصيد " + p.name + " اتغير بعد العد، عد الصنف تاني.");
+      }
       for (const row of st.rows) {
         if (row.difference >= 0) continue;
 
@@ -3376,7 +3467,7 @@ export function createPharmacy(ctx) {
     };
 
     const people = () => {
-      const owner = getUsers().find(x => x.id === pid);
+      const owner = getUsers().find(x => x.id === ownerOf(pid));
 
       return [
         { id: pid, name: (owner && owner.name) || "المدير", owner: true },
