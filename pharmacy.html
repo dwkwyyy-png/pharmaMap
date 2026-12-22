@@ -52,8 +52,7 @@ th{font-size:11px}
 @media(max-width:1150px){.pos-mainline{grid-template-columns:minmax(220px,.8fr) minmax(0,1.4fr)}.pos-checkout{grid-template-columns:1fr 1fr}.metric-grid,.cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.erp-header{height:auto;min-height:60px;padding:8px 12px;grid-template-columns:1fr auto}.erp-title{display:none}.erp-user{gap:6px}.status-pill{display:none}.erp-user #whoami{max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nav-shell{position:sticky;top:0;z-index:30}.module-nav{justify-content:flex-start;padding:0 6px}.module-tab{padding:12px 13px;font-size:11px}.erp-main{width:94%;padding:17px 0 40px}.page-context h1{font-size:19px}.context-meta{max-width:50%;font-size:10px}.metric-grid,.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card{padding:13px}.card strong{font-size:23px}.dashboard-grid,.operations-grid{grid-template-columns:1fr}.operations-grid>.panel{grid-column:auto}.panel{padding:13px}.pos-mainline{grid-template-columns:1fr}.pos-checkout{grid-template-columns:1fr}.pos-customer{grid-template-columns:1fr}.pos-section-title{font-size:17px}.row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:430px){.attendance-layout>.panel{padding:16px}.attendance-buttons{flex-direction:column}.attendance-buttons .btn{min-height:48px}.row{grid-template-columns:1fr}.erp-user #whoami{display:none}.logout-btn{padding:5px 8px}.page-context{align-items:flex-start}.context-meta{max-width:46%;overflow:hidden}.metric-grid,.cards{grid-template-columns:1fr 1fr}}
-@page{margin:0}
-@media print{body.rcp{padding:4mm!important}#branchBar,.erp-header,.nav-shell,.page-context{display:none!important}.erp-main{width:100%;padding:0;background:#fff}.panel{box-shadow:none}}
+@media print{.erp-header,.nav-shell,.page-context{display:none!important}.erp-main{width:100%;padding:0;background:#fff}.panel{box-shadow:none}}
 
 /* توحيد المقاسات والمسافات في واجهة الصيدلية */
 :root{--ui-font:12px;--ui-radius:5px;--ui-space:12px}
@@ -671,6 +670,20 @@ async function api(url,body,branch){
   return {ok:r.ok,status:r.status,data:d};
 }
 let ME=null,products=[],staff=[],sales=[];
+/* الفاتورة بتتحفظ على الجهاز قبل الإرسال، وبتتمسح لما السيرفر يرد */
+async function sendSale(body,branch=sessionStorage.getItem('pmBranch')){
+  const key='pm_pending_'+body.requestId;
+  try{localStorage.setItem(key,JSON.stringify({body,branch}))}catch{}
+  try{const r=await api('/api/pharmacy/sales',body,branch);if(r.status<500&&r.status!==401)localStorage.removeItem(key);return r}
+  catch{return {ok:false,data:{error:'النت قطع. دوس تأكيد تاني، ومش هتتسجل مرتين.'}}}
+}
+addEventListener('load',async()=>{
+  for(const key of Object.keys(localStorage).filter(k=>k.startsWith('pm_pending_'))){
+    if(!confirm('فيه فاتورة ما اتأكدش تسجيلها. نبعتها تاني؟ (مش هتتكرر)')){if(confirm('تمسحها؟ راجع المبيعات الأول.'))localStorage.removeItem(key);continue}
+    const p=JSON.parse(localStorage.getItem(key)),r=await sendSale(p.body,p.branch);
+    alert(r.ok?'الفاتورة متسجلة: '+r.data.sale.invoiceNo:r.data.error||'ما اتسجلتش، جرّب تاني.');
+  }
+});
 const has=(...p)=>p.some(x=>ME.perms.includes(x));
 
 /* ---- الدخول ---- */
@@ -887,7 +900,10 @@ $('dmSave').onclick=async()=>{
 $('trSave').onclick=async()=>{const r=await api('/api/pharmacy/stock/transfer',{productId:$('trProduct').value,from:$('trFrom').value,to:$('trTo').value,qty:$('trQty').value,note:$('trNote').value});$('trMsg').textContent=r.ok?'تم التحويل وتسجيل الحركات.':r.data.error||'تعذر التحويل';if(r.ok){loadProducts();loadStockCenter()}};
 $('countCreate').onclick=async()=>{const r=await api('/api/pharmacy/stocktake/create',{warehouseId:$('countWarehouse').value,type:$('countType').value});$('countMsg').textContent=r.ok?'بدأت جلسة الجرد.':r.data.error||'تعذر بدء الجرد';if(r.ok){stocktakeActive=r.data.stocktake;renderStocktake()}};
 $('countSession').onclick=async e=>{if(e.target.id==='countCommit'){const r=await api('/api/pharmacy/stocktake/commit',{id:stocktakeActive.id});$('countMsg').textContent=r.ok?'تم اعتماد الجرد وتسوية الفروق.':r.data.error||'تعذر الاعتماد';if(r.ok){stocktakeActive=null;loadProducts();loadStockCenter()}return;}};
-$('countSession').onchange=async e=>{const inp=e.target.closest('[data-count-product]');if(!inp||!stocktakeActive)return;const r=await api('/api/pharmacy/stocktake/count',{id:stocktakeActive.id,productId:inp.dataset.countProduct,countedQty:inp.value});if(r.ok){const row=stocktakeActive.rows.find(x=>x.productId===inp.dataset.countProduct);row.countedQty=r.data.row.countedQty;row.difference=r.data.row.difference;renderStocktake()}else $('countMsg').textContent=r.data.error||'تعذر حفظ الكمية'};
+const countSince=new Map(),sinceKey=i=>stocktakeActive.id+'|'+i.dataset.countProduct;
+$('countSession').addEventListener('focusin',e=>{const i=e.target.closest('[data-count-product]');if(i&&stocktakeActive&&!countSince.has(sinceKey(i)))countSince.set(sinceKey(i),startCount(i))});
+const startCount=i=>api('/api/pharmacy/stocktake/start',{id:stocktakeActive.id,productId:i.dataset.countProduct}).catch(()=>null);
+$('countSession').onchange=async e=>{const inp=e.target.closest('[data-count-product]');if(!inp||!stocktakeActive)return;await countSince.get(sinceKey(inp));const r=await api('/api/pharmacy/stocktake/count',{id:stocktakeActive.id,productId:inp.dataset.countProduct,countedQty:inp.value});if(r.ok){const row=stocktakeActive.rows.find(x=>x.productId===inp.dataset.countProduct);row.countedQty=r.data.row.countedQty;row.difference=r.data.row.difference;countSince.delete(sinceKey(inp));const t=inp.closest('tr');t.cells[1].textContent=r.data.row.systemQty;t.cells[3].textContent=r.data.row.difference;$('countMsg').textContent=''}else{countSince.set(sinceKey(inp),startCount(inp));inp.value='';$('countMsg').textContent=r.data.error||'تعذر حفظ الكمية'}};
 $('stockRefresh').onclick=async()=>{await loadProducts();loadStockCenter()};
 $('moveSearch').oninput=()=>{const q=$('moveSearch').value.toLowerCase();document.querySelectorAll('#moveRows tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')};
 
@@ -1436,7 +1452,8 @@ function qsPay(){
   $('qpGo').onclick=async()=>{
     const payments=t.due>0.004?[{method:pm,amount:t.due}]:[];
     $('qpGo').disabled=true;
-    const r=await api('/api/pharmacy/sales',{items:i.cart.map(l=>({productId:l.id,qty:l.qty,unit:l.unit,price:l.edited?l.price:undefined,discountType:l.dType,discountValue:l.dVal})),
+    i.reqId=i.reqId||Date.now().toString(36)+Math.random().toString(36).slice(2);
+    const r=await sendSale({requestId:i.reqId,items:i.cart.map(l=>({productId:l.id,qty:l.qty,unit:l.unit,price:l.edited?l.price:undefined,discountType:l.dType,discountValue:l.dVal})),
       discount:i.disc,discountType:i.dType,customerId:i.cust?i.cust.id:'',type:i.delivery?'delivery':'sale',delivery:i.delivery,payments,exchangeReturnId:i.exchange?i.exchange.id:'',holdId:i.holdId});
     if(!r.ok){$('qpGo').disabled=false;$('qpErr').textContent=r.data.error||'فشل البيع.';return}
     const s=r.data.sale,doPrint=$('qpPrint').checked;try{localStorage.setItem('pm_qs_print',doPrint?'1':'0')}catch{}
@@ -1845,7 +1862,7 @@ $('repPrint').onclick=()=>{
   if(!repCur)return;
   const R=repCur,f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';document.body.appendChild(f);
   const th=R.head.map(h=>`<th>${esc(h)}</th>`).join(''),body=R.rows.map(r=>'<tr>'+r.map(c=>`<td>${esc(c)}</td>`).join('')+'</tr>').join(''),ft=R.foot?'<tr class="ft">'+R.foot.map(c=>`<td>${esc(c)}</td>`).join('')+'</tr>':'';
-  f.contentDocument.open();f.contentDocument.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(R.title)}</title><style>@page{size:A4;margin:0}html body{margin:0!important;padding:12mm!important;-webkit-box-decoration-break:clone;box-decoration-break:clone}body{font-family:Cairo,Tahoma,sans-serif;color:#222;font-size:12px}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#666}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:5px 7px;text-align:right}th{background:#e3f2ef}.ft td{font-weight:800;background:#f4f4f4}small{color:#888}</style></head><body><h1>${esc(R.title)}</h1><p>${esc(R.sub)}</p><table><thead><tr>${th}</tr></thead><tbody>${body}${ft}</tbody></table><p style="margin-top:8px"><small>طُبع في ${new Date().toLocaleString('ar-EG')}</small></p></body></html>`);f.contentDocument.close();
+  f.contentDocument.open();f.contentDocument.write(`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(R.title)}</title><style>@page{size:A4;margin:12mm}body{font-family:Cairo,Tahoma,sans-serif;color:#222;font-size:12px}h1{font-size:18px;margin:0 0 2px}p{margin:0 0 10px;color:#666}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:5px 7px;text-align:right}th{background:#e3f2ef}.ft td{font-weight:800;background:#f4f4f4}small{color:#888}</style></head><body><h1>${esc(R.title)}</h1><p>${esc(R.sub)}</p><table><thead><tr>${th}</tr></thead><tbody>${body}${ft}</tbody></table><p style="margin-top:8px"><small>طُبع في ${new Date().toLocaleString('ar-EG')}</small></p></body></html>`);f.contentDocument.close();
   setTimeout(()=>{f.contentWindow.focus();f.contentWindow.print();setTimeout(()=>f.remove(),2000)},300);
 };
 $('repCsv').onclick=()=>{
@@ -2284,10 +2301,7 @@ document.querySelectorAll('[data-exp]').forEach(b=>b.onclick=()=>{
     return saveXlsx('report-'+last+'.xlsx',sheets);
   }
   if(b.dataset.exp==='word')return save('report-'+last+'.doc',html,'application/msword');
-  const f=document.createElement('iframe');f.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';document.body.appendChild(f);
-  f.contentDocument.open();f.contentDocument.write(html.replace('</style>','@page{margin:0}body{margin:0;padding:14mm;-webkit-box-decoration-break:clone;box-decoration-break:clone}</style>'));f.contentDocument.close();
-  f.contentWindow.onafterprint=()=>f.remove();
-  setTimeout(()=>{f.contentWindow.focus();f.contentWindow.print()},300);
+  const w=window.open('','_blank');if(!w)return alert('اسمح بالنوافذ المنبثقة');w.document.write(html);w.document.close();w.focus();w.print();
 });
 })();</script>
 <script id="moreOps">(()=>{
@@ -2301,7 +2315,7 @@ panel('pnl','moLog','السجل المالي','<div id="moLogOut"></div>');
 panel('pnl','moAudit','سجل العمليات وسلامته','<div id="moAuditOut"></div>');
 $('spSup').closest('.row').insertAdjacentHTML('beforeend','<div><label>على فاتورة (اختياري)</label><select id="moPayInv"></select></div>');
 const baseApi=window.api;
-window.api=(u,body,branch)=>baseApi(u,u==='/api/pharmacy/suppliers/pay'&&body?{...body,invoiceId:$('moPayInv').value}:body,branch);
+window.api=(u,body)=>baseApi(u,u==='/api/pharmacy/suppliers/pay'&&body?{...body,invoiceId:$('moPayInv').value}:body);
 async function payInvoices(){
   const r=await baseApi('/api/pharmacy/purchases');if(!r.ok)return;
   $('moPayInv').innerHTML='<option value="">الأقدم استحقاقاً أولاً</option>'+r.data.purchases.filter(x=>x.remaining>0&&x.supplierId===$('spSup').value).map(x=>'<option value="'+e(x.id)+'">'+e(x.no+' | '+x.remaining)+'</option>').join('');
@@ -2422,21 +2436,31 @@ $('aoSave').onclick=()=>{
   const box=document.querySelector('.erp-user');
   if(!r.ok||!box||!r.data.branches.length)return;
   const sel=document.createElement('select');sel.setAttribute('aria-label','الفرع');sel.style.cssText='width:auto;margin:0';
-  r.data.branches.forEach(b=>sel.add(new Option(b.name,b.id,false,b.id===r.data.branch)));
+  r.data.branches.forEach(b=>{const o=new Option(b.name+(b.disabled?' (موقوف)':''),b.id,false,b.id===r.data.branch);o.disabled=!!b.disabled;sel.add(o)});
   sel.onchange=()=>go(sel.value);
   const add=document.createElement('button');add.type='button';add.className='logout-btn';add.textContent='+ فرع';
   add.onclick=async()=>{const name=prompt('اسم الفرع الجديد');if(!name)return;
     const x=await api('/api/pharmacy/branches/add',{name});x.ok?go(x.data.id):alert(x.data.error||'تعذر الإضافة')};
-  const css=document.createElement('style');
-  css.textContent='#branchBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 20px;background:#fff;color:#14443f}#branchBar>*{width:auto!important;margin:0!important;white-space:nowrap;line-height:1.4;padding:8px 14px;min-height:40px;font:inherit}#branchBar button{background:#0f6b66;color:#fff;border:0;border-radius:8px;cursor:pointer}';
-  const bar=document.createElement('div');bar.id='branchBar';bar.append(sel,add);
-  document.querySelector('.erp-header').after(css,bar);
+  box.prepend(sel,add);
+  const subs=r.data.branches.slice(1);
+  if(subs.length){
+    const man=document.createElement('button');man.type='button';man.className='logout-btn';man.textContent='إدارة الفروع';
+    man.onclick=async()=>{
+      const b=subs[prompt('اكتب رقم الفرع:\n'+subs.map((x,i)=>(i+1)+') '+x.name+(x.disabled?' (موقوف)':'')).join('\n'))-1];if(!b)return;
+      const action={1:'rename',2:b.disabled?'enable':'disable',3:'delete'}[prompt('1) تعديل الاسم\n2) '+(b.disabled?'تشغيل':'إيقاف')+'\n3) حذف')];if(!action)return;
+      let name;if(action==='rename'){name=prompt('الاسم الجديد',b.name);if(!name)return}else if(!confirm('متأكد؟ الفرع: '+b.name))return;
+      const x=await api('/api/pharmacy/branches/update',{id:b.id,action,name});
+      if(!x.ok)return alert(x.data.error||'تعذر التنفيذ');
+      if(action!=='rename'&&sessionStorage.getItem('pmBranch')===b.id)sessionStorage.removeItem('pmBranch');
+      location.reload()};
+    box.prepend(man);
+  }
   const list=r.data.branches;
   if(list.length<2)return;
   const el=(tag,text,parent)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;parent&&parent.append(e);return e};
   const open=title=>{const d=el('dialog',null,document.body);d.dir='rtl';d.style.cssText='width:min(720px,94vw);max-height:85vh;overflow:auto';
     el('h3',title,d);el('button','إغلاق',d).onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d};
-  const btn=(text,fn)=>{const b=el('button',text);b.type='button';b.onclick=fn;bar.append(b)};
+  const btn=(text,fn)=>{const b=el('button',text);b.type='button';b.className='logout-btn';b.onclick=fn;box.prepend(b)};
   btn('تحويل لفرع',async()=>{
     const d=open('تحويل بضاعة من الفرع الحالي'),field=(t,tag)=>el(tag,null,el('label',t,d));
     const p=field('الصنف','select'),fw=field('من مخزن','select'),to=field('إلى فرع','select'),tw=field('إلى مخزن','select'),q=field('عدد العلب','input');
@@ -2459,7 +2483,7 @@ $('aoSave').onclick=()=>{
       const row=a=>{const tr=el('tr',null,t);a.forEach(v=>el('td',v,tr))};
       row(['الفرع','صافي المبيعات','مجمل الربح','المصروفات','المرتبات','صافي الربح','قيمة المخزون']);
       for(const b of list){
-        const x=await api('/api/pharmacy/reports/pnl',{from:new Date(from.value+'T00:00:00').toISOString(),to:new Date(new Date(to.value+'T00:00:00').getTime()+864e5).toISOString(),includePayroll:true},b.id);
+        const x=await api('/api/pharmacy/reports/pnl',{from:dStart(from.value),to:dEnd(to.value),includePayroll:true},b.id);
         if(!x.ok){out.textContent='تعذر تحميل تقرير '+b.name;return}
         row([b.name,...keys.map((k,i)=>{const v=Number(x.data[k])||0;sum[i]+=v;return v.toFixed(2)})]);
       }
