@@ -2297,7 +2297,7 @@ panel('pnl','moLog','السجل المالي','<div id="moLogOut"></div>');
 panel('pnl','moAudit','سجل العمليات وسلامته','<div id="moAuditOut"></div>');
 $('spSup').closest('.row').insertAdjacentHTML('beforeend','<div><label>على فاتورة (اختياري)</label><select id="moPayInv"></select></div>');
 const baseApi=window.api;
-window.api=(u,body)=>baseApi(u,u==='/api/pharmacy/suppliers/pay'&&body?{...body,invoiceId:$('moPayInv').value}:body);
+window.api=(u,body,branch)=>baseApi(u,u==='/api/pharmacy/suppliers/pay'&&body?{...body,invoiceId:$('moPayInv').value}:body,branch);
 async function payInvoices(){
   const r=await baseApi('/api/pharmacy/purchases');if(!r.ok)return;
   $('moPayInv').innerHTML='<option value="">الأقدم استحقاقاً أولاً</option>'+r.data.purchases.filter(x=>x.remaining>0&&x.supplierId===$('spSup').value).map(x=>'<option value="'+e(x.id)+'">'+e(x.no+' | '+x.remaining)+'</option>').join('');
@@ -2423,13 +2423,16 @@ $('aoSave').onclick=()=>{
   const add=document.createElement('button');add.type='button';add.className='logout-btn';add.textContent='+ فرع';
   add.onclick=async()=>{const name=prompt('اسم الفرع الجديد');if(!name)return;
     const x=await api('/api/pharmacy/branches/add',{name});x.ok?go(x.data.id):alert(x.data.error||'تعذر الإضافة')};
-  box.prepend(sel,add);
+  const css=document.createElement('style');
+  css.textContent='#branchBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 20px;background:#fff;color:#14443f}#branchBar>*{width:auto!important;margin:0!important;white-space:nowrap;line-height:1.4;padding:8px 14px;min-height:40px;font:inherit}#branchBar button{background:#0f6b66;color:#fff;border:0;border-radius:8px;cursor:pointer}';
+  const bar=document.createElement('div');bar.id='branchBar';bar.append(sel,add);
+  document.querySelector('.erp-header').after(css,bar);
   const list=r.data.branches;
   if(list.length<2)return;
   const el=(tag,text,parent)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;parent&&parent.append(e);return e};
   const open=title=>{const d=el('dialog',null,document.body);d.dir='rtl';d.style.cssText='width:min(720px,94vw);max-height:85vh;overflow:auto';
     el('h3',title,d);el('button','إغلاق',d).onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d};
-  const btn=(text,fn)=>{const b=el('button',text);b.type='button';b.className='logout-btn';b.onclick=fn;box.prepend(b)};
+  const btn=(text,fn)=>{const b=el('button',text);b.type='button';b.onclick=fn;bar.append(b)};
   btn('تحويل لفرع',async()=>{
     const d=open('تحويل بضاعة من الفرع الحالي'),field=(t,tag)=>el(tag,null,el('label',t,d));
     const p=field('الصنف','select'),fw=field('من مخزن','select'),to=field('إلى فرع','select'),tw=field('إلى مخزن','select'),q=field('عدد العلب','input');
@@ -2452,7 +2455,7 @@ $('aoSave').onclick=()=>{
       const row=a=>{const tr=el('tr',null,t);a.forEach(v=>el('td',v,tr))};
       row(['الفرع','صافي المبيعات','مجمل الربح','المصروفات','المرتبات','صافي الربح','قيمة المخزون']);
       for(const b of list){
-        const x=await api('/api/pharmacy/reports/pnl',{from:dStart(from.value),to:dEnd(to.value),includePayroll:true},b.id);
+        const x=await api('/api/pharmacy/reports/pnl',{from:new Date(from.value+'T00:00:00').toISOString(),to:new Date(new Date(to.value+'T00:00:00').getTime()+864e5).toISOString(),includePayroll:true},b.id);
         if(!x.ok){out.textContent='تعذر تحميل تقرير '+b.name;return}
         row([b.name,...keys.map((k,i)=>{const v=Number(x.data[k])||0;sum[i]+=v;return v.toFixed(2)})]);
       }
