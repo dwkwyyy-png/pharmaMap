@@ -117,6 +117,7 @@ export function createPharmacy(ctx) {
   const MOV = F("stock-movements.json");
   const LOTS = F("stock-lots.json");
   const COUNTS = F("stocktakes.json");
+  const shipped = new Map();
 
   let warehouses = readJson(WH, []);
   let movements = readJson(MOV, []);
@@ -149,12 +150,13 @@ export function createPharmacy(ctx) {
         return { u, pharmacyId: null, perms: [], isOwner: false, pending: true };
       }
       const br = String((req.headers || {})["x-branch"] || "") || u.id;
-      if (br !== u.id && !branches.some(x => x.id === br && x.ownerId === u.id))
+      if (br !== u.id && !branches.some(x => x.id === br && x.ownerId === u.id && !x.disabled))
         return { u, pharmacyId: null, perms: [], isOwner: false, badBranch: true };
       return { u, pharmacyId: br, perms: PERMS, isOwner: true };
     }
 
     if (u.role === "staff") {
+      if (branches.some(x => x.id === u.pharmacyId && x.disabled)) return { u, pharmacyId: null, perms: [], isOwner: false, disabled: true };
       const owner = getUsers().find(x => x.id === ownerOf(u.pharmacyId));
       if (!owner || owner.banned) return null;
 
@@ -271,11 +273,38 @@ export function createPharmacy(ctx) {
       quotes: [quotes, QUOTES], supplierPayments: [supplierPayments, SPAY], expenses: [expenses, EXP]
     });
     const bdir = pid ? path.join(DATA_DIR, "backups", String(pid).replace(/[^\w-]/g, "")) : "";
-    const snapshot = () => Object.fromEntries(Object.entries(stores()).map(([k, [a]]) => [k, a.filter(x => x.pharmacyId === pid)]));
+    const snapshot = (of = pid) => ({
+      ...Object.fromEntries(Object.entries(stores()).map(([k, [a]]) => [k, a.filter(x => x.pharmacyId === of)])),
+      pharmacy: pharmacies[of] || null,
+      branches: branches.filter(x => x.id === of || x.ownerId === of).map(x => ({ ...x, profile: pharmacies[x.id] || null }))
+    });
+    /* نسخة خارجية مشفرة: BACKUP_KEY مع BACKUP_DIR (فلاشة/فولدر سحابي) أو BACKUP_WEBHOOK */
+    const shipBackup = async (text, of = pid) => {
+      const { BACKUP_KEY: key, BACKUP_DIR: dir, BACKUP_WEBHOOK: hook } = process.env;
+      if (!key || !(dir || hook)) return;
+      const id = String(of).replace(/[^\w-]/g, "");
+      shipped.set(id, Date.now());
+      try {
+        const iv = crypto.randomBytes(12);
+        const ci = crypto.createCipheriv("aes-256-gcm", crypto.createHash("sha256").update(key).digest(), iv);
+        const body = Buffer.concat([ci.update(text, "utf8"), ci.final()]);
+        const blob = Buffer.concat([iv, ci.getAuthTag(), body]);
+        const name = `${id}-${new Date().toISOString().slice(0, 13)}.bak`;
+        if (dir) await fs.promises.writeFile(path.join(dir, name), blob);
+        if (hook) {
+          const r = await fetch(hook, { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Backup-Name": name }, body: blob });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+        }
+      } catch (e) {
+        shipped.delete(id); /* هيعيد المحاولة مع أول طلب جاي */
+        console.error("external backup failed", e.message);
+      }
+    };
     const saveBackup = name => {
       fs.mkdirSync(bdir, { recursive: true });
       const text = JSON.stringify(snapshot());
       fs.writeFileSync(path.join(bdir, name), text);
+      shipBackup(text);
       fs.writeFileSync(path.join(bdir, name + ".sha256"), crypto.createHash("sha256").update(text).digest("hex"));
       fs.readdirSync(bdir).filter(n => n.startsWith("auto-") && n.endsWith(".json")).sort().slice(0, -14).forEach(n => { fs.unlinkSync(path.join(bdir, n)); fs.rmSync(path.join(bdir, n + ".sha256"), { force: true }); });
     };
@@ -283,6 +312,24 @@ export function createPharmacy(ctx) {
       const name = `auto-${new Date().toISOString().slice(0, 10)}.json`;
       if (!fs.existsSync(path.join(bdir, name))) saveBackup(name);
     } catch (e) { console.error("backup failed", e.message); }
+
+    /* كل فروع المالك، حتى اللي محدش فتحها */
+    if (pid) for (const of of [ownerOf(pid), ...branches.filter(x => x.ownerId === ownerOf(pid)).map(x => x.id)]) {
+      const id = String(of).replace(/[^\w-]/g, "");
+      try {
+        const dir = path.join(DATA_DIR, "backups", id);
+        const file = path.join(dir, `auto-${new Date().toISOString().slice(0, 10)}.json`);
+        if (of !== pid && !fs.existsSync(file)) {
+          const text = JSON.stringify(snapshot(of));
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(file, text);
+          fs.writeFileSync(file + ".sha256", crypto.createHash("sha256").update(text).digest("hex"));
+          fs.readdirSync(dir).filter(x => x.startsWith("auto-") && x.endsWith(".json")).sort().slice(0, -14)
+            .forEach(x => { fs.unlinkSync(path.join(dir, x)); fs.rmSync(path.join(dir, x + ".sha256"), { force: true }); });
+        }
+        if (Date.now() - (shipped.get(id) || 0) > 36e5) shipBackup(JSON.stringify(snapshot(of)), of);
+      } catch (e) { console.error("backup failed", e.message); }
+    }
 
     if (url.startsWith("/api/pharmacy/backup")) {
       if (!c.isOwner) { json(res, 403, { error: "غير مسموح." }); return true; }
@@ -321,6 +368,19 @@ export function createPharmacy(ctx) {
           for (const row of data[k] || []) a.push({ ...row, pharmacyId: pid });
           writeJson(f, a);
         }
+        /* إعدادات الصيدلية والفروع (النسخ القديمة مفيهاش، فبتتساب زي ما هي) */
+        const owner = ownerOf(pid);
+        if (data.pharmacy) pharmacies[pid] = data.pharmacy;
+        for (const { profile, ...row } of Array.isArray(data.branches) ? data.branches : []) {
+          if (!String(row.id).startsWith("br_")) continue;
+          const i = branches.findIndex(x => x.id === row.id);
+          if (i >= 0 && branches[i].ownerId !== owner) continue;
+          const saved = { ...row, ownerId: owner };
+          if (i >= 0) branches[i] = saved; else branches.push(saved);
+          if (profile) pharmacies[row.id] = profile;
+        }
+        writeJson(BRANCHES, branches);
+        writeJson(PHARM, pharmacies);
         logEvent("backup_restore", c.u.id, path.basename(file));
         json(res, 200, { ok: true });
         return true;
@@ -468,6 +528,8 @@ export function createPharmacy(ctx) {
             a.receivedAt.localeCompare(b.receivedAt)
           );
 
+        if (batches.reduce((n, l) => n + intOr(l.qty), 0) < remaining) return false;
+
         for (const lot of batches) {
           if (!remaining) break;
           const take = Math.min(lot.qty, remaining);
@@ -514,6 +576,8 @@ export function createPharmacy(ctx) {
           (a.expiry || "9999").localeCompare(b.expiry || "9999") ||
           a.receivedAt.localeCompare(b.receivedAt)
         );
+
+      if (batches.reduce((n, l) => n + intOr(l.qty), 0) < remaining) return null;
 
       for (const lot of batches) {
         if (!remaining) break;
@@ -670,9 +734,37 @@ export function createPharmacy(ctx) {
         perms: c.perms,
         branch: pid,
         branches: c.isOwner ? [{ id: c.u.id, name: (pharmacies[c.u.id] || {}).name || "الفرع الرئيسي" },
-          ...branches.filter(x => x.ownerId === c.u.id).map(x => ({ id: x.id, name: (pharmacies[x.id] || {}).name || x.name }))] : [],
+          ...branches.filter(x => x.ownerId === c.u.id).map(x => ({ id: x.id, name: (pharmacies[x.id] || {}).name || x.name, disabled: !!x.disabled }))] : [],
         pharmacy: pharmacies[pid] || { name: "صيدليتي", phone: "", address: "" }
       });
+      return true;
+    }
+
+    /* تعديل اسم الفرع / إيقافه / حذفه لو فاضي (الفرع الرئيسي مستثنى) */
+    if (req.method === "POST" && url === "/api/pharmacy/branches/update") {
+      if (!c.isOwner) return deny();
+      const b = await readBody(req);
+      const br = branches.find(x => x.id === String(b.id) && x.ownerId === c.u.id);
+      if (!br) return bad("الفرع غير موجود.", 404);
+      if (b.action === "rename") {
+        const name = String(b.name || "").trim().slice(0, 80);
+        if (!name) return bad("اكتب اسم الفرع.");
+        br.name = name;
+        pharmacies[br.id] = { phone: "", address: "", ...pharmacies[br.id], name };
+      } else if (b.action === "disable" || b.action === "enable") {
+        br.disabled = b.action === "disable";
+      } else if (b.action === "delete") {
+        const used = Object.entries(stores()).some(([k, [a]]) => k !== "warehouses" && a.some(x => x.pharmacyId === br.id));
+        if (used || getUsers().some(u => u.role === "staff" && u.pharmacyId === br.id))
+          return bad("الفرع عليه بيانات أو موظفين. أوقفه بدل ما تحذفه.");
+        for (let i = warehouses.length - 1; i >= 0; i--) if (warehouses[i].pharmacyId === br.id) warehouses.splice(i, 1);
+        branches.splice(branches.indexOf(br), 1);
+        delete pharmacies[br.id];
+        writeJson(WH, warehouses);
+      } else return bad("طلب غير معروف.");
+      writeJson(BRANCHES, branches);
+      writeJson(PHARM, pharmacies);
+      json(res, 200, { ok: true });
       return true;
     }
 
@@ -1658,6 +1750,7 @@ export function createPharmacy(ctx) {
       if (!c.isOwner) return deny();
       const b = await readBody(req);
       const to = String(b.to || ""), n = Number(b.qty);
+      if (branches.some(x => x.id === to && x.disabled)) return bad("الفرع ده موقوف.");
       if (to === pid || !(to === c.u.id || branches.some(x => x.id === to && x.ownerId === c.u.id))) return bad("اختار فرع تاني.");
       const p = mine().find(x => x.id === String(b.productId));
       if (!p || !Number.isInteger(n) || n < 1) return bad("اختار الصنف وعدد علب صحيح.");
@@ -1768,6 +1861,18 @@ export function createPharmacy(ctx) {
       return true;
     }
 
+    /* وقت بدء العد بيتسجل على السيرفر، مش من ساعة المتصفح */
+    if (req.method === "POST" && url === "/api/pharmacy/stocktake/start") {
+      if (!can("inventory_edit")) return deny();
+      const b = await readBody(req);
+      const st = stocktakes.find(x => x.id === String(b.id) && x.pharmacyId === pid && x.status === "open");
+      const row = st?.rows.find(x => x.productId === String(b.productId));
+      if (!row) return bad("الصنف أو جلسة الجرد غير موجودة.", 404);
+      if (!row.startedAt) { row.startedAt = new Date().toISOString(); writeJson(COUNTS, stocktakes); }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
     if (req.method === "POST" && url === "/api/pharmacy/stocktake/count") {
       if (!can("inventory_edit")) return deny();
 
@@ -1785,9 +1890,18 @@ export function createPharmacy(ctx) {
       }
 
       /* المقارنة برصيد النظام لحظة العد، مش لحظة فتح الجلسة */
+      if (!row.startedAt) return bad("دوس على خانة الصنف وابدأ العد من جديد.", 409);
+      const since = Date.parse(row.startedAt);
+      if (movements.some(m => m.pharmacyId === pid && m.productId === row.productId &&
+          m.warehouseId === st.warehouseId && Date.parse(m.at) >= since)) {
+        delete row.startedAt;
+        writeJson(COUNTS, stocktakes);
+        return bad("حصل بيع أو تحويل للصنف وانت بتعده. عده تاني.", 409);
+      }
       const counted = mine().find(x => x.id === row.productId);
       if (counted) row.systemQty = warehouseUnits(counted, st.warehouseId);
       row.countedQty = qty;
+      delete row.startedAt;
       row.difference = qty - row.systemQty;
       st.updatedAt = new Date().toISOString();
 
@@ -2482,6 +2596,15 @@ export function createPharmacy(ctx) {
     if (req.method === "POST" && url === "/api/pharmacy/sales") {
       if (!can("pos")) return deny();
       const b = await readBody(req);
+      /* منع تكرار البيع: نفس رقم الطلب يرجّع نفس الفاتورة من غير ما يخصم تاني */
+      const requestId = String(b.requestId || "").slice(0, 64);
+      const requestHash = crypto.createHash("sha256").update(JSON.stringify({ ...b, requestId: undefined })).digest("hex");
+      const done = requestId && sales.find(s => s.pharmacyId === pid && s.requestId === requestId);
+      if (done) {
+        if (done.requestHash !== requestHash) return bad(`الفاتورة دي اتسجلت قبل كده برقم ${done.invoiceNo}. راجع المبيعات.`, 409);
+        json(res, 200, { ok: true, sale: done, duplicate: true });
+        return true;
+      }
       const lines = new Map();
 
       for (const it of Array.isArray(b.items) ? b.items.slice(0, 100) : []) {
@@ -2652,6 +2775,16 @@ export function createPharmacy(ctx) {
         if (cash.amount <= 0.004) pays = pays.filter(x => x !== cash);
       }
 
+      /* نتأكد إن تشغيلات كل الأصناف تكفي قبل ما نخصم أي حاجة */
+      const day = new Date().toISOString().slice(0, 10);
+      for (const [id, u] of used) {
+        const p = products.find(x => x.id === id && x.pharmacyId === pid);
+        ensureProductWarehouse(p);
+        const usable = lots.filter(l => l.pharmacyId === pid && l.productId === id && l.warehouseId === saleWarehouse.id && (!l.expiry || l.expiry >= day))
+          .reduce((n, l) => n + intOr(l.qty), 0);
+        if (usable < u) return bad("الرصيد الصالح للبيع مش كفاية للصنف: " + p.name);
+      }
+
       ensureShift();
 
       const lotAllocations = {};
@@ -2731,6 +2864,7 @@ export function createPharmacy(ctx) {
         createdAt: new Date().toISOString()
       };
 
+      if (requestId) Object.assign(sale, { requestId, requestHash });
       sales.push(sale);
 
       if (exRet) {
