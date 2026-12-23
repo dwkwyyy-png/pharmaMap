@@ -85,14 +85,14 @@ if (MONGO_URI) {
   kv = client.db("pharmamap").collection("kv");
   for await (const d of kv.find()) cache.set(d._id, d.data);
 
-  for (const f of ["users.json", "chats.json", "activity.json", "admin-auth.json", "jobs.json"]) {
+  for (const f of fs.readdirSync(DATA_DIR).filter(n => n.endsWith(".json"))) {
     const p = path.join(DATA_DIR, f);
     if (!cache.has(f) && fs.existsSync(p)) {
       try {
         const data = JSON.parse(fs.readFileSync(p, "utf8"));
         cache.set(f, data);
         await kv.replaceOne({ _id: f }, { _id: f, data }, { upsert: true });
-      } catch {}
+      } catch (e) { console.error("تعذر نقل الملف للقاعدة:", f, e.message); }
     }
   }
   console.log("✅ متصل بقاعدة البيانات");
@@ -760,6 +760,7 @@ const pharmacyHandle = createPharmacy({
   getUsers: () => users, getActivity: () => activity,
   userFromReq, hashPassword, verifyPassword, makeToken, sessionCookie, logEvent
 });
+const pendingVerify = new Map();
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${HOST}:${PORT}`).pathname;
@@ -1053,10 +1054,12 @@ if (req.method === "POST" && url === "/api/auth/reset") {
 
   const { salt, hash } = hashPassword(password);
 
-  user.salt = salt;
-  user.hash = hash;
+  for (const x of users.filter(x => x.contact === contact.value)) {
+  x.salt = salt;
+  x.hash = hash;
 
-    user.verified = true;   // استعادة كلمة السر بالرمز بتثبت إن الإيميل بتاعه
+    x.verified = true;   // استعادة كلمة السر بالرمز بتثبت إن الإيميل بتاعه
+  }
 
   writeJson(USERS_FILE, users);
   passwordResetCodes.delete(contact.value);
@@ -1243,6 +1246,107 @@ if (
     drugs: drugRecords,
     total: drugRecords.length
   });
+}
+
+// استيراد ودمج الأدوية من drugs.js بدون حذف أو استبدال الموجود
+if (req.method === "POST" && url === "/api/admin/drugs/import") {
+  let sourceDrugs;
+
+  try {
+    sourceDrugs = parseLegacyDrugFile();
+
+    if (!Array.isArray(sourceDrugs) || sourceDrugs.length === 0) {
+      return json(res, 400, {
+        error: "لم يتم العثور على أدوية صالحة داخل ملف drugs.js."
+      });
+    }
+
+    const normalize = value =>
+      String(value ?? "")
+        .normalize("NFKC")
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLowerCase();
+
+    const makeKey = drug =>
+      `${normalize(drug.name)}|${normalize(drug.active)}`;
+
+    const existingKeys = new Set(
+      drugRecords.map(makeKey)
+    );
+
+    const additions = [];
+    let duplicates = 0;
+    let invalid = 0;
+
+    for (const drug of sourceDrugs) {
+      if (!drug.name?.trim() || !drug.active?.trim()) {
+        invalid++;
+        continue;
+      }
+
+      const key = makeKey(drug);
+
+      if (existingKeys.has(key)) {
+        duplicates++;
+        continue;
+      }
+
+      existingKeys.add(key);
+
+      additions.push({
+        ...drug,
+        id: crypto.randomBytes(10).toString("hex")
+      });
+    }
+
+    if (additions.length === 0) {
+      return json(res, 200, {
+        ok: true,
+        added: 0,
+        duplicates,
+        invalid,
+        sourceTotal: sourceDrugs.length,
+        total: drugRecords.length,
+        message: "لا توجد أدوية جديدة لإضافتها."
+      });
+    }
+
+    const previousRecords = drugRecords;
+
+    try {
+      drugRecords = [...previousRecords, ...additions];
+
+      await persistDrugRecords();
+
+      logEvent(
+        "drug_import",
+        "admin",
+        `استيراد ${additions.length} دواء جديد`
+      );
+
+    } catch (saveError) {
+      drugRecords = previousRecords;
+      throw saveError;
+    }
+
+    return json(res, 200, {
+      ok: true,
+      added: additions.length,
+      duplicates,
+      invalid,
+      sourceTotal: sourceDrugs.length,
+      total: drugRecords.length,
+      message: `تم استيراد ${additions.length} دواء جديد بنجاح.`
+    });
+
+  } catch (error) {
+    console.error("DRUG IMPORT ERROR:", error);
+
+    return json(res, 500, {
+      error: "فشل استيراد الأدوية. لم يتم اعتماد التغييرات."
+    });
+  }
 }
 
 if (req.method === "POST" && url === "/api/admin/drugs/save") {
@@ -1525,7 +1629,7 @@ if (req.method === "GET" && url === "/api/admin/overview") {
       if (!BREVO_API_KEY || !BREVO_SENDER_EMAIL) return json(res, 503, { error: "خدمة إرسال الإيميل غير مفعّلة على السيرفر." });
       if (verifyRateLimited(req, contact.value)) return json(res, 429, { error: "طلبات كتير. انتظر 15 دقيقة وجرّب تاني." });
 
-      const existing = users.find(u => u.contact === contact.value);
+      const existing = users.find(u => u.contact === contact.value && (u.accountType || "student") === accountType);
       if (existing && existing.verified !== false) return json(res, 409, { error: "الإيميل ده مسجّل بالفعل. جرّب تسجيل الدخول." });
 
       const { salt, hash } = hashPassword(password);
@@ -1539,7 +1643,8 @@ if (req.method === "GET" && url === "/api/admin/overview") {
         });
       }
       {
-        const target = users.find(u => u.contact === contact.value);
+        const target = users.find(u => u.contact === contact.value && (u.accountType || "student") === accountType);
+        pendingVerify.set(contact.value, target.id);
         if (accountType === "pharmacy_owner") {
           // حساب صاحب صيدلية: مش بيشتغل إلا بعد ما الأدمن يديله الكود
           if (target.ownerApproved !== true) { target.ownerApproved = false; if (!target.ownerCode) { target.ownerCode = genOwnerCode(); target.ownerCodeAt = new Date().toISOString(); } }
@@ -1560,7 +1665,8 @@ if (req.method === "GET" && url === "/api/admin/overview") {
       if (!contact || contact.type !== "email" || !/^\d{6}$/.test(code)) {
         return json(res, 400, { error: "رمز التأكيد يجب أن يتكون من 6 أرقام." });
       }
-      const user = users.find(u => u.contact === contact.value);
+      const user = users.find(u => u.id === pendingVerify.get(contact.value))
+        || users.find(u => u.contact === contact.value && u.verified === false) || users.find(u => u.contact === contact.value);
       const record = emailVerifyCodes.get(contact.value);
       if (!user || !record) return json(res, 400, { error: "الرمز غير صحيح أو انتهت صلاحيته." });
       if (Date.now() > record.expiresAt) { emailVerifyCodes.delete(contact.value); return json(res, 400, { error: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا." }); }
@@ -1601,7 +1707,7 @@ if (req.method === "GET" && url === "/api/admin/overview") {
       const b = await readBody(req);
       const contact = normalizeContact(b.contact);
       if (contact && contact.type === "email" && BREVO_API_KEY && BREVO_SENDER_EMAIL && !verifyRateLimited(req, contact.value)) {
-        const user = users.find(u => u.contact === contact.value);
+        const user = users.find(u => u.contact === contact.value && u.verified === false);
         if (user && user.verified === false) {
           try { await issueVerifyCode(contact.value); } catch (e) { console.error(e); }
         }
@@ -1617,7 +1723,9 @@ if (req.method === "GET" && url === "/api/admin/overview") {
 
       if (tooMany(key)) return json(res, 429, { error: "محاولات كتير. جرّب بعد 15 دقيقة." });
 
-      const user = contact ? users.find(u => u.contact === contact.value) : null;
+      const matches = contact ? users.filter(u => u.contact === contact.value) : [];
+      const valid = matches.filter(u => verifyPassword(password, u));
+      const user = valid.find(u => (u.accountType || "student") === b.accountType) || valid[0] || matches[0] || null;
       if (!user || !verifyPassword(password, user)) {
         noteFail(key);
                   logEvent("login_fail", user ? user.id : null, contact ? contact.value : "");
@@ -1650,18 +1758,22 @@ if (req.method === "GET" && url === "/api/admin/overview") {
 /* ----- الشغل ----- */
 if (req.method === "GET" && url === "/api/jobs") {
   const u = userFromReq(req);
-  if (!u) return json(res, 401, { error: "سجّل الدخول الأول." });
   return json(res, 200, { jobs: jobs.slice(0, 300).map(j => ({
     id: j.id, kind: j.kind, title: j.title, description: j.description,
     lat: j.lat ?? null, lng: j.lng ?? null, phone: j.phone, owner: j.ownerName,
-    mine: j.ownerId === u.id, createdAt: j.createdAt
+    mine: !!u && j.ownerId === u.id, createdAt: j.createdAt
   })) });
 }
 
 if (req.method === "POST" && url === "/api/jobs") {
   const u = userFromReq(req);
-  if (!u) return json(res, 401, { error: "سجّل الدخول الأول." });
   const b = await readBody(req);
+  // زائر من غير حساب: 3 إعلانات في اليوم من نفس الجهاز/الشبكة
+  const ip = u ? "" : crypto.createHash("sha256").update(String(clientIp(req))).digest("hex").slice(0, 16);
+  if (!u && jobs.filter(x => x.ip === ip && Date.now() - Date.parse(x.createdAt) < 864e5).length >= 3)
+    return json(res, 429, { error: "الحد الأقصى 3 إعلانات في اليوم من غير حساب." });
+  const guestKey = u ? "" : crypto.randomBytes(16).toString("hex");
+  const guestName = String(b.name || "").trim().slice(0, 60) || "زائر";
   const kind = b.kind === "job" ? "job" : b.kind === "seeker" ? "seeker" : null;
   const title = String(b.title || "").trim();
   const description = String(b.description || "").trim();
@@ -1676,27 +1788,26 @@ const prec = kind === "seeker" ? 2 : 5;
   if (title.length < 3 || title.length > 100) return json(res, 400, { error: "العنوان من 3 لـ 100 حرف." });
   if (description.length < 10 || description.length > 2000) return json(res, 400, { error: "التفاصيل من 10 لـ 2000 حرف." });
   if (!/^\+?[0-9\s()-]{8,20}$/.test(phone)) return json(res, 400, { error: "رقم التليفون غير صحيح." });
-  if (jobs.filter(j => j.ownerId === u.id).length >= 5) return json(res, 429, { error: "الحد الأقصى 5 إعلانات. احذف إعلانًا قديمًا." });
+  if (u && jobs.filter(j => j.ownerId === u.id).length >= 5) return json(res, 429, { error: "الحد الأقصى 5 إعلانات. احذف إعلانًا قديمًا." });
    jobs.unshift({
   id: crypto.randomBytes(8).toString("hex"),
   kind, title, description,
   lat: hasLoc ? +lat.toFixed(prec) : null, lng: hasLoc ? +lng.toFixed(prec) : null,
   phone,
-  ownerId: u.id, ownerName: u.name,
+  ownerId: u ? u.id : "", ownerName: u ? u.name : guestName, ...(u ? {} : { ip, guestKey }),
   createdAt: new Date().toISOString()
 });
   writeJson(JOBS_FILE, jobs);
-  logEvent("job_create", u.id, title);
-  return json(res, 200, { ok: true });
+  logEvent("job_create", u ? u.id : null, title);
+  return json(res, 200, { ok: true, id: jobs[0].id, key: guestKey });
 }
 
 
 if (req.method === "POST" && url === "/api/jobs/delete") {
   const u = userFromReq(req);
-  if (!u) return json(res, 401, { error: "سجّل الدخول الأول." });
   const b = await readBody(req);
   const before = jobs.length;
-  jobs = jobs.filter(j => !(j.id === b.id && j.ownerId === u.id));
+  jobs = jobs.filter(j => !(j.id === b.id && ((u && j.ownerId === u.id) || (j.guestKey && j.guestKey === b.key))));
   if (jobs.length === before) return json(res, 404, { error: "الإعلان مش موجود." });
   writeJson(JOBS_FILE, jobs);
   return json(res, 200, { ok: true });
