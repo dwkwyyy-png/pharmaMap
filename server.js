@@ -85,15 +85,23 @@ if (MONGO_URI) {
   kv = client.db("pharmamap").collection("kv");
   for await (const d of kv.find()) cache.set(d._id, d.data);
 
-  for (const f of fs.readdirSync(DATA_DIR).filter(n => n.endsWith(".json"))) {
-    const p = path.join(DATA_DIR, f);
-    if (!cache.has(f) && fs.existsSync(p)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(p, "utf8"));
-        cache.set(f, data);
-        await kv.replaceOne({ _id: f }, { _id: f, data }, { upsert: true });
-      } catch (e) { console.error("تعذر نقل الملف للقاعدة:", f, e.message); }
+   // نقل ملفات JSON المحلية إلى MongoDB فقط إذا كان مجلد data متاحًا.
+  // في الإنتاج نعتمد على MongoDB إذا لم تتوفر صلاحية المجلد المحلي.
+  if (fs.existsSync(DATA_DIR)) {
+    for (const f of fs.readdirSync(DATA_DIR).filter(n => n.endsWith(".json"))) {
+      const p = path.join(DATA_DIR, f);
+      if (!cache.has(f) && fs.existsSync(p)) {
+        try {
+          const data = JSON.parse(fs.readFileSync(p, "utf8"));
+          cache.set(f, data);
+          await kv.replaceOne({ _id: f }, { _id: f, data }, { upsert: true });
+        } catch (e) {
+          console.error("تعذر نقل الملف للقاعدة:", f, e.message);
+        }
+      }
     }
+  } else {
+    console.warn("⚠️ مجلد data غير متاح؛ تم تخطي نقل ملفات JSON المحلية إلى MongoDB.");
   }
   console.log("✅ متصل بقاعدة البيانات");
 }
