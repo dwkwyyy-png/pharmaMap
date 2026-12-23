@@ -71,12 +71,41 @@ function parseScan(raw) {
 
 export function createPharmacy(ctx) {
   const {
-    DATA_DIR, readJson, writeJson, getUsers, getActivity, userFromReq,
+    DATA_DIR, readJson, writeJson: diskWrite, getUsers, getActivity, userFromReq,
     hashPassword, verifyPassword, makeToken, sessionCookie, logEvent,
-    json, readBody, clientIp
+    json: sendJson, readBody, clientIp
   } = ctx;
 
   const F = n => path.join(DATA_DIR, n);
+
+  /* ---- كتابة أكتر من ملف كعملية واحدة (journal) ----
+     كتابات الطلب بتتجمع وتتنفذ قبل الرد. لو أكتر من ملف بنسجلها الأول في journal.json،
+     ولو السيرفر وقع في النص بتتكمل عند التشغيل اللي بعده. */
+  const JOURNAL = F("journal.json");
+  const pending = new Map();
+  const fsync = (file, flags = "r+") => { const fd = fs.openSync(file, flags); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
+  const apply = entries => { for (const [file, data] of entries) { diskWrite(file, data); fsync(file); } };
+  const writeJson = (file, data) => { pending.set(file, data); };
+  const flush = () => {
+    if (!pending.size) return;
+    const entries = [...pending];
+    if (entries.length === 1) diskWrite(...entries[0]);
+    else {
+      fs.writeFileSync(JOURNAL + ".tmp", JSON.stringify(entries.map(([f, d]) => [path.relative(DATA_DIR, f), d])));
+      fsync(JOURNAL + ".tmp");
+      fs.renameSync(JOURNAL + ".tmp", JOURNAL);
+      apply(entries);
+      fs.unlinkSync(JOURNAL);
+    }
+    pending.clear();
+  };
+  const json = (...args) => { flush(); return sendJson(...args); };
+
+  if (fs.existsSync(JOURNAL)) {
+    apply(JSON.parse(fs.readFileSync(JOURNAL, "utf8")).map(([f, d]) => [path.resolve(DATA_DIR, f), d]));
+    fs.unlinkSync(JOURNAL);
+    console.warn("recovered unfinished write from journal.json");
+  }
 
   const PRODUCTS = F("products.json");
   const SALES = F("sales.json");
@@ -172,6 +201,11 @@ export function createPharmacy(ctx) {
   }
 
   return async function handle(req, res, url) {
+    try { return await route(req, res, url); }
+    finally { flush(); }
+  };
+
+  async function route(req, res, url) {
     /* ---- دخول الموظف ---- */
     if (req.method === "POST" && url === "/api/staff/login") {
       const b = await readBody(req);
@@ -227,6 +261,40 @@ export function createPharmacy(ctx) {
     }
 
     const pid = c.pharmacyId;
+    /* وضع الموبايل: صاحب الصيدلية من الهاتف لا ينفّذ بيع أو تعديل مخزون */
+    const hd = req.headers || {};
+    const sticky = /(^|;\s*)pm_phone=1/.test(String(hd.cookie || ""));
+    const looksPhone = sticky || hd["sec-ch-ua-mobile"] === "?1" || hd["x-pm-device"] === "phone" ||
+      /iPhone|iPod|Android.+Mobile|Windows Phone/i.test(String(hd["user-agent"] || ""));
+    /* الجهاز الذي ظهر كهاتف يظل هاتفاً حتى لو اختار «موقع سطح المكتب» */
+    if (looksPhone && !sticky && res.setHeader) res.setHeader("Set-Cookie", "pm_phone=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000");
+    /* الـ User-Agent والكوكي ممكن يتلاعب بيهم. مع DESKTOP_KEY أي جهاز لم يعتمده المالك يتعامل كهاتف */
+    const deskKey = process.env.DESKTOP_KEY || "";
+    const hmac = v => crypto.createHmac("sha256", deskKey).update(v).digest("hex");
+    const same = (x, y) => crypto.timingSafeEqual(Buffer.from(hmac(x)), Buffer.from(hmac(y)));
+    const deskToken = deskKey ? hmac("desk:" + ownerOf(pid)) : "";
+    const trusted = !deskKey || same((/(?:^|;\s*)pm_desk=([a-f0-9]{64})/.exec(String(hd.cookie || "")) || [])[1] || "", deskToken);
+    const phone = looksPhone || !trusted;
+    const needDevice = !trusted && !looksPhone;
+    if (deskKey && req.method === "POST" && url === "/api/pharmacy/device/trust") {
+      const fk = "desk|" + clientIp(req);
+      const recent = (fails.get(fk) || []).filter(t => Date.now() - t < 15 * 60e3);
+      if (!c.isOwner || looksPhone) { json(res, 403, { error: "اعتماد الجهاز لصاحب الصيدلية من الكمبيوتر فقط." }); return true; }
+      if (recent.length >= 5) { json(res, 429, { error: "محاولات كتير. جرّب بعد 15 دقيقة." }); return true; }
+      const b = await readBody(req);
+      if (!same(String(b.key || ""), deskKey)) { recent.push(Date.now()); fails.set(fk, recent); json(res, 403, { error: "مفتاح الجهاز غلط." }); return true; }
+      json(res, 200, { ok: true }, { "Set-Cookie": `pm_desk=${deskToken}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000` });
+      return true;
+    }
+    const noCash = () => { json(res, 403, { error: "الدفع النقدي من خزنة الوردية متاح من الكمبيوتر فقط." }); return true; };
+    /* المسموح فقط: أي عملية كتابة غير مذكورة هنا (بيع، دفع، مرتجع، شيفت، درج) مرفوضة من هاتف المالك */
+    const MOBILE_WRITE = /^\/api\/pharmacy\/(products\/(save|delete)|receive|lookup|alternatives|orders|stock\/(lots|transfer|damage)|stocktake\/(create|start|count|commit)|warehouses\/(save|default)|purchases(\/edit)?|suppliers\/(save|pay|statement)|expenses\/(save|delete)|reports\/pnl|sales\/(search|find)|customers\/(lookup|statement)|attendance\/(in|out|pin|report|edit|delete|mark))$/;
+    /* من الهاتف الموظف: استعلام وعدّ جرد وحضور فقط. تعديل المخزون والمشتريات والفلوس للمالك */
+    const MOBILE_STAFF = /^\/api\/pharmacy\/(lookup|alternatives|stock\/lots|stocktake\/count|suppliers\/statement|reports\/pnl|sales\/(search|find)|customers\/(lookup|statement)|attendance\/(in|out|pin|report))$/;
+    if (phone && req.method !== "GET" && !(c.isOwner ? MOBILE_WRITE : MOBILE_STAFF).test(url) && url !== "/api/pharmacy/driver/delivered") {
+      json(res, 403, { error: needDevice ? "الجهاز ده مش معتمد. لازم المالك يعتمده." : "العملية دي متاحة من الكمبيوتر أو اللابتوب فقط.", needDevice });
+      return true;
+    }
     const can = (...p) => p.some(x => c.perms.includes(x));
     const driverList = () => getUsers().filter(u => u.role === "staff" && u.pharmacyId === pid && u.active !== false && (u.permissions || []).includes("driver"));
 
@@ -276,6 +344,7 @@ export function createPharmacy(ctx) {
     const snapshot = (of = pid) => ({
       ...Object.fromEntries(Object.entries(stores()).map(([k, [a]]) => [k, a.filter(x => x.pharmacyId === of)])),
       pharmacy: pharmacies[of] || null,
+      staff: getUsers().filter(u => u.role === "staff" && u.pharmacyId === of),
       branches: branches.filter(x => x.id === of || x.ownerId === of).map(x => ({ ...x, profile: pharmacies[x.id] || null }))
     });
     /* نسخة خارجية مشفرة: BACKUP_KEY مع BACKUP_DIR (فلاشة/فولدر سحابي) أو BACKUP_WEBHOOK */
@@ -354,7 +423,11 @@ export function createPharmacy(ctx) {
       }
       if (url === "/api/pharmacy/backup/get") {
         if (!fs.existsSync(file)) { json(res, 400, { error: "النسخة غير موجودة." }); return true; }
-        json(res, 200, { data: JSON.parse(fs.readFileSync(file, "utf8")) });
+        const data = JSON.parse(fs.readFileSync(file, "utf8"));
+        /* النسخة المنزّلة من غير كلمات السر */
+        const secret = [...Object.keys(hashPassword("x")), "pin"];
+        if (Array.isArray(data.staff)) data.staff = data.staff.map(u => Object.fromEntries(Object.entries(u).filter(([k]) => !secret.includes(k))));
+        json(res, 200, { data });
         return true;
       }
       if (url === "/api/pharmacy/backup/restore") {
@@ -381,8 +454,27 @@ export function createPharmacy(ctx) {
         }
         writeJson(BRANCHES, branches);
         writeJson(PHARM, pharmacies);
+        /* الموظفين: نرجّع الحسابات الناقصة فقط، والموجودة لا تتغير */
+        const secretKeys = Object.keys(hashPassword("x"));
+        const needPassword = [];
+        for (const r of Array.isArray(data.staff) ? data.staff : []) {
+          const id = String(r?.id || ""), username = String(r?.username || "");
+          if (!id || !/^[a-z0-9_.-]{3,30}$/.test(username) || getUsers().some(u => u.id === id || u.username === username)) continue;
+          const full = secretKeys.every(k => typeof r[k] === "string");
+          if (!full) needPassword.push(username);
+          getUsers().push({
+            id, username, name: String(r.name || username).slice(0, 60), role: "staff", pharmacyId: pid,
+            staffRole: PRESETS[r.staffRole] ? r.staffRole : "seller",
+            permissions: (Array.isArray(r.permissions) ? r.permissions : []).filter(p => PERMS.includes(p) && p !== "staff"),
+            contact: "staff:" + username, contactType: "username", verified: true,
+            active: full && r.active !== false, hourlyRate: Number(r.hourlyRate) || 0, createdAt: String(r.createdAt || new Date().toISOString()),
+            ...(r.pin && typeof r.pin === "object" ? { pin: r.pin } : {}),
+            ...(full ? Object.fromEntries(secretKeys.map(k => [k, r[k]])) : hashPassword(crypto.randomBytes(24).toString("hex")))
+          });
+          writeJson(ctx.USERS_FILE, getUsers());
+        }
         logEvent("backup_restore", c.u.id, path.basename(file));
-        json(res, 200, { ok: true });
+        json(res, 200, { ok: true, needPassword });
         return true;
       }
     }
@@ -653,7 +745,7 @@ export function createPharmacy(ctx) {
     // إقفال اليوم تلقائياً بعد 24 ساعة من بدايته (عند أول عملية بعد المدة) وفتح يوم جديد، وكل سجلات اليوم القديم محفوظة
     const rollDay = () => {
       const s = shifts.find(x => x.pharmacyId === pid && !x.closedAt);
-      if (!s) return;
+      if (!s || phone) return; /* الهاتف لا يقفل أو يرحّل وردية */
       const start = new Date(s.dayStart || s.openedAt);
       if (Date.now() - start < 24 * 36e5) return;
 
@@ -690,7 +782,7 @@ export function createPharmacy(ctx) {
       shifts.push({
         id: rid8(), pharmacyId: pid, dayStart: now, openedAt: now,
         openedBy: c.u.id, openedByName: c.u.name,
-        openingCash: expected, closedAt: "", auto: true, rolledFrom: s.id
+        openingCash: round2(expected - t.card + t.returnsCard), closedAt: "", auto: true, rolledFrom: s.id
       });
       writeJson(SHIFTS, shifts);
       logEvent("day_auto_close", c.u.id, `${s.totalSales}`);
@@ -732,6 +824,8 @@ export function createPharmacy(ctx) {
       json(res, 200, {
         user: { name: c.u.name, role: c.isOwner ? "owner" : "staff" },
         perms: c.perms,
+        phone,
+        mobileOwner: looksPhone && c.isOwner,
         branch: pid,
         branches: c.isOwner ? [{ id: c.u.id, name: (pharmacies[c.u.id] || {}).name || "الفرع الرئيسي" },
           ...branches.filter(x => x.ownerId === c.u.id).map(x => ({ id: x.id, name: (pharmacies[x.id] || {}).name || x.name, disabled: !!x.disabled }))] : [],
@@ -1073,6 +1167,7 @@ export function createPharmacy(ctx) {
       if (!(amount > 0)) return bad("المبلغ لازم يكون أكبر من صفر.");
       if (amount > supplierBalance(s.id) + 0.001) return bad("المبلغ أكبر من المستحق للمورد.");
 
+      if (method === "cash" && phone) return noCash();
       if (method === "cash") ensureShift(); // الدفع النقدي بيتخصم من خزنة الوردية الحالية
 
       supplierPayments.push({
@@ -1418,6 +1513,7 @@ export function createPharmacy(ctx) {
       if (!(paid >= 0) || paid > total) return bad("المدفوع لازم يكون بين صفر وإجمالي الفاتورة.");
 
       const paidMethod = SUPPLIER_METHODS.includes(b.paidMethod) ? b.paidMethod : "cash";
+      if (phone && paid > 0 && paidMethod === "cash") return noCash();
       if (paid > 0 && paidMethod === "cash") ensureShift();
 
       const now = new Date().toISOString();
@@ -1543,6 +1639,7 @@ export function createPharmacy(ctx) {
       const now = new Date().toISOString();
       const invoice = !!(sup && stockLines.length);
       const poNo = invoice ? nextPurchNo("invoice") : "";
+      if (phone && paid > 0 && paidMethod === "cash") return noCash();
       if (invoice && paid > 0 && paidMethod === "cash") ensureShift();
 
       const invItems = [];
@@ -3011,27 +3108,25 @@ export function createPharmacy(ctx) {
     if (req.method === "POST" && url === "/api/pharmacy/sales/find") {
       if (!can("pos", "sales_view")) return deny();
 
-      const q = String((await readBody(req)).q || "").trim().slice(0, 60);
-      if (!q) return bad("اكتب رقم الفاتورة أو امسح الباركود.");
-
+      const body = await readBody(req);
+      const q = String(body.q || "").trim().slice(0, 60);
+      const from = String(body.from || ""), to = String(body.to || "");
+      if (!q && !from && !to) return bad("اكتب التاريخ أو رقم الفاتورة أو تليفون/كود العميل، أو امسح الباركود.");
       const ql = q.toLowerCase();
       const full = /^\d+$/.test(q) ? "inv-" + q.padStart(6, "0") : ql;
-      const mineSales = sales.filter(x => x.pharmacyId === pid);
-
-      let list = mineSales.filter(x => x.invoiceNo.toLowerCase() === full);
-
-      if (!list.length) {
-        const cu = myCust()
-          .filter(x => x.code.toLowerCase() === ql || x.phone === q)
-          .map(x => x.id);
-
-        list = mineSales.filter(x =>
+      /* from شامل و to غير شامل (بداية اليوم التالي) */
+      const inRange = sales.filter(x => x.pharmacyId === pid && (!from || x.createdAt >= from) && (!to || x.createdAt < to));
+      let list = q ? inRange.filter(x => x.invoiceNo.toLowerCase() === full) : inRange.slice().reverse();
+      if (q && !list.length) {
+        const cu = myCust().filter(x => x.code.toLowerCase() === ql || x.phone === q).map(x => x.id);
+        const pr = products.filter(p => p.pharmacyId === pid && (p.barcode === q || (p.extra || []).includes(q))).map(p => p.id);
+        list = inRange.filter(x =>
           x.invoiceNo.toLowerCase().includes(ql) ||
-          (x.customerId && cu.includes(x.customerId))
-        ).slice(-10).reverse();
+          (x.customerId && cu.includes(x.customerId)) ||
+          (x.items || []).some(it => pr.includes(it.productId))
+        ).reverse();
       }
-
-      json(res, 200, { sales: list.slice(0, 10) });
+      json(res, 200, { sales: list.slice(0, 50), total: list.length });
       return true;
     }
 
@@ -3543,7 +3638,7 @@ export function createPharmacy(ctx) {
         fees: round2(list.reduce((t, x) => t + (x.fee || 0), 0)),
         returnsCount: rets.length,
         returnsTotal: round2(rets.reduce((t, r) => t + r.amount, 0)),
-        returnsCash: round2(rby.cash),
+        returnsCash: round2(rby.cash), returnsCard: round2(rby.card),
         collectionsCash: round2(cby.cash),
         collectionsOther: round2(cby.other),
         supplierCash, supplierRefundCash, expensesCash, revenuesCash,
@@ -3554,8 +3649,8 @@ export function createPharmacy(ctx) {
     // المتوقع في الدرج = البداية + نقد المبيعات + التحصيلات + إيرادات نقدية + مرتجع مورد نقدي
     //                    - مرتجعات نقدية - مدفوعات موردين نقدية - مصروفات نقدية
     function expectedOf(sh, t) { return round2(
-      sh.openingCash + t.cash + t.collectionsCash + t.revenuesCash + t.supplierRefundCash
-      - t.returnsCash - t.supplierCash - t.expensesCash
+      sh.openingCash + t.cash + t.card + t.collectionsCash + t.revenuesCash + t.supplierRefundCash
+      - t.returnsCash - t.returnsCard - t.supplierCash - t.expensesCash
     ); }
         function detail(fromIso, toIso) {
       const list = sales.filter(x =>
@@ -3747,7 +3842,7 @@ export function createPharmacy(ctx) {
           openedAt: now,
           openedBy: next.id,
           openedByName: next.name,
-          openingCash: s.countedCash,
+          openingCash: round2(Math.max(0, s.countedCash - t.card + t.returnsCard)),
           closedAt: "",
           handoverFrom: s.id
         });
@@ -3833,6 +3928,7 @@ export function createPharmacy(ctx) {
         if (!isNaN(d) && d <= new Date()) at = d.toISOString();
       }
 
+      if (method === "cash" && phone) return noCash();
       if (method === "cash") ensureShift();
 
       const row = {
@@ -3854,6 +3950,7 @@ export function createPharmacy(ctx) {
       const i = expenses.findIndex(x => x.id === id && x.pharmacyId === pid);
       if (i < 0) return bad("القيد غير موجود.", 404);
 
+      if (phone && expenses[i].method === "cash") return noCash();
       const [r] = expenses.splice(i, 1);
       writeJson(EXP, expenses);
       logEvent("expense_delete", c.u.id, `${r.category} ${r.amount}`);
@@ -4123,5 +4220,5 @@ export function createPharmacy(ctx) {
     }
 
     return bad("مسار غير معروف.", 404);
-  };
+  }
 }
