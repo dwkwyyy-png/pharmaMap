@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { GoogleGenAI } from "@google/genai";
 import { MongoClient } from "mongodb";
 import { createPharmacy } from "./pharmacy.js";
+import { createBarcodeCatalog } from "./barcode-lib.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 function clientIp(req) {
@@ -537,6 +538,8 @@ const emailVerifyCodes = new Map();
 const emailVerifyRate = new Map();
 
 async function sendVerifyEmail(email, code) {
+  const digits = String(code).split("").map(d => `<td style="padding:0 3px"><div style="width:38px;line-height:54px;border:1px solid #2b4a7e;border-radius:8px;background:#0b1d3f;color:#f2bd55;font-size:30px;font-weight:bold;text-align:center">${d}</div></td>`).join("");
+  const feature = (icon, text) => `<td width="33%" valign="top" style="padding:12px 4px;text-align:center;color:#e8eefb;font-size:12px;line-height:1.7"><div style="font-size:22px">${icon}</div>${text}</td>`;
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { accept: "application/json", "api-key": BREVO_API_KEY, "content-type": "application/json" },
@@ -545,9 +548,35 @@ async function sendVerifyEmail(email, code) {
       to: [{ email }],
       subject: "تأكيد حسابك في PharmaMap",
       textContent: `رمز تأكيد الإيميل: ${code}\nصلاحية الرمز 10 دقائق.`,
-      htmlContent: `<div dir="rtl" style="font-family:Arial;text-align:center;padding:25px">
-        <h2 style="color:#173b73">PharmaMap</h2><p>رمز تأكيد الإيميل:</p>
-        <h1 style="letter-spacing:8px;color:#c99a35">${code}</h1><p>صلاحية الرمز 10 دقائق فقط.</p></div>`
+      htmlContent: `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef1f6" style="font-family:Tahoma,Arial,sans-serif"><tr><td align="center" style="padding:16px 8px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#061634" style="max-width:520px;background:#061634;border:1px solid #2b4a7e;border-top:6px solid #d9a441;border-radius:18px;text-align:center">
+<tr><td style="padding:22px 12px 14px">
+  <div style="font-size:30px">💊📍</div>
+  <div dir="ltr" style="font-size:34px;font-weight:bold;color:#ffffff">Pharma<span style="color:#f2bd55">Map</span></div>
+  <div dir="ltr" style="font-size:10px;letter-spacing:3px;color:#c7d3ea">SMART PHARMACY MANAGEMENT</div>
+  <div style="font-size:13px;color:#ffffff;margin-top:8px">منصة إدارة الصيدليات الذكية</div>
+</td></tr>
+<tr><td style="padding:10px;font-size:58px">✉️🛡️</td></tr>
+<tr><td style="padding:0 14px">
+  <div style="font-size:26px;font-weight:bold;color:#ffffff">أهلاً بك في <span style="color:#f2bd55">PharmaMap</span></div>
+  <div style="font-size:15px;line-height:1.9;color:#c7d3ea;margin-top:8px">خطوة واحدة تفصلك عن عالم إدارة الصيدليات الذكي.</div>
+  <div style="width:140px;height:2px;background:#d9a441;margin:16px auto"></div>
+</td></tr>
+<tr><td style="padding:0 14px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:2px solid #d9a441;border-radius:16px"><tr><td align="center" style="padding:16px 4px 20px">
+    <div style="font-size:24px">🔒</div>
+    <div style="font-size:18px;font-weight:bold;color:#ffffff;margin:6px 0 14px">رمز تأكيد البريد الإلكتروني</div>
+    <table role="presentation" dir="ltr" cellpadding="0" cellspacing="0"><tr>${digits}</tr></table>
+  </td></tr></table>
+</td></tr>
+<tr><td style="padding:18px 10px;font-size:15px;color:#ffffff">🕒 صلاحية الرمز <b style="color:#f2bd55;font-size:19px">10</b> دقائق فقط</td></tr>
+<tr><td style="padding:0 14px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #2b4a7e;border-radius:12px"><tr>
+    ${feature("🚀", "حلول ذكية<br>لإدارة صيدليتك")}${feature("🛡️", "بياناتك آمنة<br>PharmaMap")}${feature("🎧", "دعم فني<br>على مدار الساعة")}
+  </tr></table>
+</td></tr>
+<tr><td dir="ltr" style="padding:18px 10px 22px;font-size:13px;color:#f2bd55"><b>PharmaMap</b> | Your Pharmacy, Smarter</td></tr>
+</table></td></tr></table>`
     })
   });
   if (!r.ok) { console.error("Brevo verify:", r.status, (await r.text()).slice(0, 300)); throw new Error("send failed"); }
@@ -612,12 +641,12 @@ function json(res, status, data, extra = {}) {
   res.end(JSON.stringify(data));
 }
 
-function readBody(req) {
+function readBody(req, limit = 50000) {
   return new Promise((resolve, reject) => {
     let data = "";
     req.on("data", chunk => {
       data += chunk;
-      if (data.length > 50000) { req.destroy(); reject(new Error("body too large")); }
+      if (data.length > limit) { req.destroy(); reject(new Error("body too large")); }
     });
     req.on("end", () => {
       try { resolve(JSON.parse(data || "{}")); } catch { reject(new Error("Invalid JSON")); }
@@ -736,7 +765,7 @@ function serveStatic(req, res) {
   if (
     rel.startsWith("..") || path.isAbsolute(rel) ||
     first === "data" || first === "node_modules" ||
-    base.startsWith(".") || base === "server.js" ||
+    base.startsWith(".") || base === "server.js" || base === "barcode-catalog.json" ||
     !mime[ext]
   ) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -763,8 +792,24 @@ const normOwnerCode = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "
 const ownerFails = new Map();
 
 /* ========== السيرفر ========== */
+const BARCODE_FILE = path.join(DATA_DIR, "barcode-catalog.json");
+const barcodes = createBarcodeCatalog({
+  seedFile: path.join(__dirname, "barcode-catalog.json"), storeFile: BARCODE_FILE, readJson: readSeed, writeJson
+});
+// ملف البذرة يُقرأ من القرص مباشرة حتى لا يتعارض اسمه مع نسخة MongoDB
+function readSeed(file, fallback) {
+  if (file === BARCODE_FILE) return readJson(file, fallback);
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
+}
+async function saveBarcodes(file, data) {
+  if (!kv) return writeJson(file, data);
+  const _id = path.basename(file);
+  await kv.replaceOne({ _id }, { _id, data }, { upsert: true });
+  cache.set(_id, data);
+}
 const pharmacyHandle = createPharmacy({
-  DATA_DIR, USERS_FILE, readJson, writeJson, json, readBody, clientIp,
+  barcodes,
+  DATA_DIR, USERS_FILE, getDrugs: () => drugRecords, readJson, writeJson, json, readBody, clientIp,
   getUsers: () => users, getActivity: () => activity,
   userFromReq, hashPassword, verifyPassword, makeToken, sessionCookie, logEvent
 });
@@ -913,6 +958,24 @@ if (!adminPath && currentSiteStatus.mode !== "normal") {
     if (req.method === "GET" && url === "/admin") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(fs.readFileSync(path.join(__dirname, "admin.html")));
+    }
+
+    /* ----- قاعدة الباركود الموثقة (أدمن فقط) ----- */
+    if (url === "/admin/barcodes" || url.startsWith("/api/admin/barcodes")) {
+      if (!adminOk(req)) return json(res, 401, { error: "دخول الأدمن مطلوب." });
+      if (req.method === "GET" && url === "/admin/barcodes") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(fs.readFileSync(path.join(__dirname, "admin-barcodes.html")));
+      }
+      if (req.method === "GET" && url === "/api/admin/barcodes")
+        return json(res, 200, { products: barcodes.list(), total: barcodes.size() });
+      if (req.method === "POST" && url === "/api/admin/barcodes/import") {
+        if (!String(req.headers["content-type"] || "").includes("application/json")) return json(res, 415, { error: "JSON فقط." });
+        const b = await readBody(req, 8e6);
+        if (!Array.isArray(b.rows) || !b.rows.length) return json(res, 400, { error: "لا توجد سجلات." });
+        return json(res, 200, await barcodes.import(b.rows, { replace: b.replace === true, dryRun: b.dryRun === true, save: saveBarcodes }));
+      }
+      return json(res, 404, { error: "غير موجود." });
     }
 
     /* ----- بيانات الأدوية الحية (من قاعدة البيانات) ----- */
@@ -1869,8 +1932,16 @@ if (url.startsWith("/api/pharmacy/") || url === "/api/staff/login") {
     return json(res, 405, { error: "Method not allowed" });
 
   } catch (e) {
-    console.error(e);
-    return json(res, 500, { error: "حدث خطأ داخلي في الخادم." });
+    console.error("[PharmaMap request error]", req.method, req.url, e?.stack || e);
+    // لا تحاول إرسال رد ثانٍ لو المسار بدأ بالفعل في إرسال الرد.
+    if (res.headersSent || res.writableEnded) {
+      try { res.destroy(e); } catch {}
+      return;
+    }
+    const payload = { error: "حدث خطأ داخلي في الخادم." };
+    // تفاصيل التشخيص محلية فقط، ولا تُكشف في بيئة الإنتاج.
+    if (process.env.NODE_ENV !== "production") payload.details = String(e?.message || e).slice(0, 500);
+    return json(res, 500, payload);
   }
 });
 
