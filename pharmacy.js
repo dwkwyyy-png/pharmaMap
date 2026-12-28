@@ -1,4 +1,7 @@
 import path from "node:path";
+import os from "node:os";
+import { execFile } from "node:child_process";
+import { isInternal, looksGtin, validGtin, EXTRA_FIELDS } from "./barcode-lib.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
@@ -18,8 +21,10 @@ const UNITS = ["box", "strip", "pill"];
 const UNIT_AR = { box: "علبة", strip: "شريط", pill: "قرص" };
 const intOr = (v, d = 0) => { const n = Math.floor(Number(v)); return n >= 0 ? n : d; };
 const upbOf = p => Math.max(1, (intOr(p.stripsPerBox) || 1) * (intOr(p.pillsPerStrip) || 1));
-const codesOf = p => [p.barcode, ...(Array.isArray(p.extraBarcodes) ? p.extraBarcodes : [])].filter(Boolean);
-const hasCode = (p, c) => !!c && codesOf(p).includes(c);
+const codesOf = p => [p.barcode, p.internalBarcode, p.legacyBarcode, ...(Array.isArray(p.extraBarcodes) ? p.extraBarcodes : [])].filter(Boolean);
+// مقارنة GTIN: نفس الرقم بـ 8/12/13/14 خانة (الفرق أصفار في الأول فقط) يعتبر نفس الباركود
+const gtinKey = c => { const s = String(c || ""); return /^(\d{8}|\d{12,14})$/.test(s) ? s.padStart(14, "0") : s; };
+const hasCode = (p, c) => !!c && codesOf(p).some(x => gtinKey(x) === gtinKey(c));
 
 function unitSize(p, unit) {
   const spb = intOr(p.stripsPerBox), pps = intOr(p.pillsPerStrip);
@@ -27,6 +32,40 @@ function unitSize(p, unit) {
   if (unit === "strip") return spb > 0 ? (pps || 1) : 0;
   if (unit === "pill") return pps > 0 ? 1 : 0;
   return 0;
+}
+
+// صنف كان بيتباع بالعلبة بس واتقسم: كل الكميات المتخزنة بالعلبة بتتحول لأصغر وحدة
+function splitBoxes(p, f, db) {
+  const mul = (o, k) => { if (o && typeof o[k] === "number") o[k] *= f; };
+  Object.keys(p.warehouseStocks || {}).forEach(w => mul(p.warehouseStocks, w));
+  db.lots.filter(x => x.productId === p.id).forEach(x => mul(x, "qty"));
+  db.movements.filter(x => x.productId === p.id).forEach(x => mul(x, "qty"));
+  for (const s of db.sales) {
+    for (const it of s.items || []) if (it.productId === p.id) it.unitSize = (it.unitSize || 1) * f;
+    for (const a of s.lotAllocations?.[p.id] || []) {
+      mul(a, "qty");
+      mul(s.lotReturnedByLot, a.lotId);
+    }
+  }
+  for (const d of db.purchases) for (const it of d.items || []) if (it.productId === p.id) mul(it, "units");
+  for (const st of db.stocktakes) for (const r of st.rows || []) if (r.productId === p.id) ["systemQty", "countedQty", "difference"].forEach(k => mul(r, k));
+}
+
+// باركود داخلي ثابت لكل صنف ملوش واحد (كود 99 مطبوع من قبل يفضل هو نفسه)
+// كود الصيدلية: 4 أرقام بالترتيب من 1001 (وبعد 9999 يبقى 5 أرقام)، لكل صيدلية لوحدها، ومابيتكررش بعد الحذف
+const isShort = c => /^\d{4,5}$/.test(String(c || ""));
+function assignInternalBarcodes(list, seq = {}) {
+  const used = new Set(list.flatMap(p => codesOf(p).map(c => p.pharmacyId + ":" + c)));
+  for (const p of list) if (isShort(p.internalBarcode)) seq[p.pharmacyId] = Math.max(seq[p.pharmacyId] || 1000, +p.internalBarcode);
+  for (const p of list) {
+    if (isShort(p.internalBarcode)) continue;
+    let n = seq[p.pharmacyId] || 1000;
+    do n++; while (used.has(p.pharmacyId + ":" + n));
+    // الكود الطويل القديم يفضل شغال في السكانر للملصقات المطبوعة قبل كده
+    if (p.internalBarcode) p.legacyBarcode = p.internalBarcode;
+    p.internalBarcode = String(n);
+    seq[p.pharmacyId] = n;
+  }
 }
 
 const stockUnits = p => (p.qty || 0) * upbOf(p) + (intOr(p.loose));
@@ -48,18 +87,31 @@ function urlSearch(url, key) {
 }
 
 function parseScan(raw) {
-  const t = String(raw || "").replace(/[()\s\u001d]/g, "");
-  const m = t.match(/^01(\d{14})(?:17(\d{6}))?/);
+  // بعض السكانرات بتبعت بادئة نوع الرمز (]C1 / ]d2 / ]Q3 / ]E0)
+  const g1 = String(raw || "").trim().replace(/^\][A-Za-z]\d/, "").replace(/[() ]/g, "").replace(/^\u001d+/, "");
+  const t = g1.replace(/[\s\u001d]/g, "");
+  const m = t.match(/^01(\d{14})/);
   if (!m || t.length < 16) return { barcode: t, expiry: "" };
+
+  // تاريخ الصلاحية (17) ممكن ييجي بعد رقم التشغيلة (10) أو المسلسل (21)
+  let rest = g1.slice(16), exp = "";
+  while (rest) {
+    if (rest[0] === "\u001d") { rest = rest.slice(1); continue; }
+    const ai = rest.slice(0, 2);
+    if (["11", "13", "15", "17"].includes(ai)) {
+      if (ai === "17") exp = (/^\d{6}/.exec(rest.slice(2)) || [""])[0];
+      rest = rest.slice(8);
+    } else if (ai === "10" || ai === "21") {
+      const i = rest.indexOf("\u001d");
+      rest = i < 0 ? "" : rest.slice(i + 1);
+    } else break;
+  }
 
   const g = m[1];
   let expiry = "";
-
-  if (m[2]) {
-    const yy = +m[2].slice(0, 2);
-    const mm = +m[2].slice(2, 4);
-    let dd = +m[2].slice(4, 6);
-
+  if (exp) {
+    const yy = +exp.slice(0, 2), mm = +exp.slice(2, 4);
+    let dd = +exp.slice(4, 6);
     if (mm >= 1 && mm <= 12) {
       if (dd === 0) dd = new Date(2000 + yy, mm, 0).getDate();
       expiry = `${2000 + yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
@@ -68,6 +120,29 @@ function parseScan(raw) {
 
   return { barcode: g[0] === "0" ? g.slice(1) : g, expiry };
 }
+
+/* ---- الطباعة المباشرة: السيرفر على جهاز الكاشير (ويندوز) بيطبع من غير برامج إضافية ---- */
+const PS_LIST = `[Console]::OutputEncoding=[Text.Encoding]::UTF8
+ConvertTo-Json -Compress @(Get-CimInstance Win32_Printer | ForEach-Object { @{name=$_.Name; offline=[bool]$_.WorkOffline} })`;
+const PS_PRINT = `$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Drawing
+$img=[Drawing.Image]::FromFile($env:PM_FILE)
+$d=New-Object Drawing.Printing.PrintDocument
+$d.PrinterSettings.PrinterName=$env:PM_PRINTER
+if(-not $d.PrinterSettings.IsValid){throw 'printer not found'}
+$d.PrintController=New-Object Drawing.Printing.StandardPrintController
+$w=[int]([double]$env:PM_W/0.254); $h=[int]([double]$env:PM_H/0.254)
+$d.DefaultPageSettings.PaperSize=New-Object Drawing.Printing.PaperSize('PharmaMap',$w,$h)
+$d.DefaultPageSettings.Margins=New-Object Drawing.Printing.Margins(0,0,0,0)
+$d.PrinterSettings.Copies=[int16]$env:PM_COPIES
+$d.add_PrintPage({param($s,$e) $e.Graphics.DrawImage($img,0,0,$w,$h)})
+$d.Print(); $img.Dispose()`;
+const powershell = (script, env = {}) => new Promise((ok, fail) => execFile("powershell.exe",
+  ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+  { env: { ...process.env, ...env }, timeout: 30000, windowsHide: true },
+  (e, out, err) => e ? fail(new Error(String(err || e.message).slice(0, 300))) : ok(out)));
+const sameMachine = req => process.platform === "win32" && !req.headers["x-forwarded-for"] &&
+  ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket?.remoteAddress);
 
 export function createPharmacy(ctx) {
   const {
@@ -83,9 +158,9 @@ export function createPharmacy(ctx) {
      ولو السيرفر وقع في النص بتتكمل عند التشغيل اللي بعده. */
   const JOURNAL = F("journal.json");
   const pending = new Map();
-  const fsync = (file, flags = "r+") => { const fd = fs.openSync(file, flags); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
+  const fsync = (file, flags = "r+") => { if (!fs.existsSync(file)) return; const fd = fs.openSync(file, flags); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
   const apply = entries => { for (const [file, data] of entries) { diskWrite(file, data); fsync(file); } };
-  const writeJson = (file, data) => { pending.set(file, data); };
+  const writeJson = (file, data) => { if (file === PRODUCTS) { const f = F("codeseq.json"), seq = readJson(f, {}); assignInternalBarcodes(data, seq); pending.set(f, seq); } pending.set(file, data); };
   const flush = () => {
     if (!pending.size) return;
     const entries = [...pending];
@@ -117,6 +192,20 @@ export function createPharmacy(ctx) {
 
   const CATALOG = F("catalog.json");
   let catalog = readJson(CATALOG, {});
+  // الكتالوج يحفظ بيانات الصنف العامة فقط (بدون أسعار)
+  const learn = (code, p) => {
+    // لا نتعلم الكود الداخلي ولا GTIN برقم تحقق خاطئ
+    if (!code || code === p.internalBarcode || isInternal(code) || (looksGtin(code) && !validGtin(code))) return;
+    const c = catalog[code] || (catalog[code] = { name: p.name });
+    if (p.name && c.name !== p.name) c.conflicts = [...new Set([...(c.conflicts || []), p.name])].slice(-5);
+    else for (const k of ["activeIngredient", "stripsPerBox", "pillsPerStrip", ...EXTRA_FIELDS]) if (!c[k] && p[k]) c[k] = p[k];
+  };
+  const drugInfo = (code, name) => {
+    const list = (ctx.getDrugs && ctx.getDrugs()) || [];
+    const n = String(name || "").trim().toLowerCase();
+    return list.find(d => [d.barcode, ...(d.barcodes || [])].filter(Boolean).some(x => gtinKey(x) === gtinKey(code))) ||
+      (n && list.find(d => [d.name, d.arabic].some(v => String(v || "").trim().toLowerCase() === n))) || null;
+  };
 
   const fails = new Map();
 
@@ -1262,7 +1351,11 @@ export function createPharmacy(ctx) {
         syncProductExpiry(p);
         movement(p, units > 0 ? "purchase_edit_add" : "purchase_edit_remove", Math.abs(units), inv.warehouseId, { reference: inv.no, reason });
       }
-      inv.items.forEach((l, i) => { l.qty = qtys[i]; l.cost = round2(costs[i]); l.lineTotal = round2(l.qty * l.cost); });
+      inv.items.forEach((l, i) => {
+        if (round2(costs[i]) !== l.cost) Object.assign(l, { listCost: round2(costs[i]), supplierDiscountPct: 0, supplierDiscountAmount: 0 });
+        l.qty = qtys[i]; l.cost = round2(costs[i]); l.lineTotal = round2(l.qty * l.cost);
+        if (l.supplierDiscountAmount !== undefined) l.supplierDiscountTotal = round2(l.qty * l.supplierDiscountAmount);
+      });
       Object.assign(inv, { subtotal, discount, total, due: round2(total - inv.paid),
         invoiceNo: String(b.invoiceNo || "").trim().slice(0, 40), note: String(b.note || "").trim().slice(0, 150),
         dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.dueDate || "")) ? String(b.dueDate) : "" });
@@ -1273,7 +1366,10 @@ export function createPharmacy(ctx) {
               (lot.batchNo || "") === (l.batchNo || "") && (lot.expiry || "") === (l.expiry || "")) lot.cost = l.cost;
         const newer = myPurch().some(x => x !== inv && x.type === "invoice" && x.at > inv.at && (x.items || []).some(i => i.productId === l.productId));
         const p = mine().find(x => x.id === l.productId);
-        if (p && !newer) p.cost = l.cost;
+        if (p && !newer) {
+          p.cost = l.cost;
+          if (l.listCost !== undefined) Object.assign(p, { listCost: l.listCost, supplierDiscountPct: l.supplierDiscountPct, supplierDiscountAmount: l.supplierDiscountAmount });
+        }
       }
       writeJson(LOTS, lots);
       writeJson(PRODUCTS, products);
@@ -1576,7 +1672,8 @@ export function createPharmacy(ctx) {
       const has0 = v => v !== undefined && v !== null && String(v).trim() !== "";
       const findProduct = l => {
         if (l.productId) return mine().find(x => x.id === l.productId) || null;
-        if (l.barcode) return mine().find(x => hasCode(x, l.barcode)) || null;
+        if (l.barcode) return mine().find(x => hasCode(x, l.barcode)) ||
+        mine().find(x => !x.barcode && x.name.trim().toLowerCase() === l.name.toLowerCase()) || null;
         return mine().find(x => x.name.trim().toLowerCase() === l.name.toLowerCase()) || null;
       };
 
@@ -1587,28 +1684,37 @@ export function createPharmacy(ctx) {
           name: String(it.name || "").trim().slice(0, 120),
           barcode: parseScan(it.barcode).barcode.slice(0, 50),
           qty: has0(it.qty) ? Number(it.qty) : 0,
+          // it.cost = سعر الشراء للعلبة قبل خصم المورد. الخصم بيتحسب هنا مرة واحدة بس
           cost: has0(it.cost) ? Number(it.cost) : 0,
+          discPct: has0(it.supplierDiscount) ? Number(it.supplierDiscount) : 0,
           costGiven: has0(it.cost),
           price: has0(it.price) ? Number(it.price) : null,
           minQty: has0(it.minQty) ? Number(it.minQty) : null,
           expiry: String(it.expiry || "").trim(),
           batchNo: String(it.batchNo || "").trim().slice(0, 40),
+          unitsSet: !!it.unitsSet,
           spb: intOr(it.stripsPerBox),
           pps: intOr(it.pillsPerStrip),
           active: String(it.activeIngredient || "").trim().slice(0, 80),
-          location: String(it.location || "").trim().slice(0, 80)
+          location: String(it.location || "").trim().slice(0, 80),
+          details: Object.fromEntries(EXTRA_FIELDS.map(k => [k, String(it[k] || "").trim().slice(0, 150)]).filter(([, v]) => v))
         };
 
         const extraRaw = Array.isArray(it.extraBarcodes) ? it.extraBarcodes : String(it.extraBarcodes || "").split(/[\s,،;]+/);
         l.extra = [...new Set(extraRaw.map(x => parseScan(x).barcode.slice(0, 50)).filter(x => x && x !== l.barcode))].slice(0, 10);
 
-        const p = findProduct(l);
-        if (l.productId && !p) return bad("في صنف غير موجود في الطلبية.");
+        let p = findProduct(l);
+        if (l.productId && !p) { l.productId = ""; p = findProduct(l); }
         if (!l.name) l.name = p ? p.name : "";
         if (!l.name) return bad("في صنف من غير اسم.");
 
         if (!Number.isInteger(l.qty) || l.qty < 0) return bad(`كمية غير صحيحة: ${l.name}.`);
         if (!(l.cost >= 0)) return bad(`سعر الشراء غير صحيح: ${l.name}.`);
+        if (!(l.discPct >= 0 && l.discPct <= 100)) return bad(`خصم المورد لازم يكون من 0 إلى 100%: ${l.name}.`);
+        if (l.discPct > 0 && !(l.cost > 0)) return bad(`اكتب سعر الشراء قبل الخصم: ${l.name}.`);
+        l.listCost = round2(l.cost);
+        l.discAmount = round2(l.listCost * l.discPct / 100);
+        l.cost = round2(l.listCost - l.discAmount);
         if (l.price !== null && !(l.price >= 0)) return bad(`سعر البيع غير صحيح: ${l.name}.`);
         if (!p && l.price === null) return bad(`اكتب سعر البيع للصنف الجديد: ${l.name}.`);
         if (l.minQty !== null && (!Number.isInteger(l.minQty) || l.minQty < 0)) return bad(`حد الطلب غير صحيح: ${l.name}.`);
@@ -1620,7 +1726,9 @@ export function createPharmacy(ctx) {
           if (other) return bad(`الباركود ${code} مستخدم لمنتج آخر (${other.name}).`, 409);
         }
 
-        lines.push(l);
+        if (lines.some(o => o.name.toLowerCase() !== l.name.toLowerCase() && [o.barcode, ...o.extra].some(x => x && [l.barcode, ...l.extra].includes(x))))
+        return bad(`نفس الباركود متسجل لصنفين في الطلبية: ${l.name}.`, 409);
+      lines.push(l);
       }
 
       const stockLines = lines.filter(l => l.qty > 0);
@@ -1656,7 +1764,7 @@ export function createPharmacy(ctx) {
             price: round2(l.price), cost: round2(l.cost), qty: 0, loose: 0,
             minQty: l.minQty === null ? 5 : l.minQty, expiry: "",
             stripsPerBox: l.spb, pillsPerStrip: l.pps,
-            activeIngredient: l.active, location: l.location, createdAt: now
+            activeIngredient: l.active, location: l.location, ...l.details, createdAt: now
           };
           products.unshift(p);
           created++;
@@ -1666,25 +1774,36 @@ export function createPharmacy(ctx) {
           if (l.minQty !== null) p.minQty = l.minQty;
           if (l.active) p.activeIngredient = l.active;
           if (l.location) p.location = l.location;
-          if (l.costGiven && l.cost > 0) p.cost = round2(l.cost);
+          Object.assign(p, l.details);
+          if (l.costGiven && l.listCost > 0) p.cost = l.cost;
           if (l.barcode && !hasCode(p, l.barcode)) {
             if (!p.barcode) p.barcode = l.barcode;
             else p.extraBarcodes = [...(p.extraBarcodes || []), l.barcode].slice(0, 10);
           }
           if (l.extra.length) p.extraBarcodes = [...new Set([...(p.extraBarcodes || []), ...l.extra.filter(x => x !== p.barcode)])].slice(0, 10);
 
-          if ((l.spb || l.pps) && (l.spb !== intOr(p.stripsPerBox) || l.pps !== intOr(p.pillsPerStrip))) {
+          if ((l.unitsSet || l.spb || l.pps) && (l.spb !== intOr(p.stripsPerBox) || l.pps !== intOr(p.pillsPerStrip))) {
             ensureProductWarehouse(p);
-            if (stockUnits(p) === 0) {
-              if (l.spb) p.stripsPerBox = l.spb;
-              if (l.pps) p.pillsPerStrip = l.pps;
-            } else warnings.push(`تقسيم العلبة (شرائط/أقراص) لـ ${p.name} لم يتغير لأن عليه رصيد.`);
+            const next = {
+              stripsPerBox: l.unitsSet || l.spb ? l.spb : intOr(p.stripsPerBox),
+              pillsPerStrip: l.unitsSet || l.pps ? l.pps : intOr(p.pillsPerStrip)
+            };
+            const oldUpb = upbOf(p), newUpb = upbOf(next);
+            if (oldUpb === 1 && newUpb > 1) {
+              splitBoxes(p, newUpb, { lots, movements, sales, purchases, stocktakes });
+              Object.assign(p, next);
+              [[LOTS, lots], [MOV, movements], [SALES, sales], [PURCH, purchases], [COUNTS, stocktakes]].forEach(([f, d]) => writeJson(f, d));
+            } else if (stockUnits(p) === 0) Object.assign(p, next);
+            else warnings.push(`تقسيم العلبة لـ ${p.name} لم يتغير: الصنف متقسم قبل كده وعليه رصيد.`);
           }
           p.updatedAt = now;
           updated++;
         }
 
         ensureProductWarehouse(p);
+
+        if (l.qty > 0 || (l.costGiven && l.listCost > 0))
+          Object.assign(p, { listCost: l.listCost, supplierDiscountPct: l.discPct, supplierDiscountAmount: l.discAmount });
 
         if (l.qty > 0) {
           const units = l.qty * upbOf(p);
@@ -1697,6 +1816,8 @@ export function createPharmacy(ctx) {
           });
           invItems.push({
             productId: p.id, name: p.name, qty: l.qty, cost: round2(l.cost),
+            listCost: l.listCost, supplierDiscountPct: l.discPct, supplierDiscountAmount: l.discAmount,
+            supplierDiscountTotal: round2(l.qty * l.discAmount),
             expiry: l.expiry, batchNo: l.batchNo, lineTotal: round2(l.qty * l.cost)
           });
         }
@@ -1704,7 +1825,10 @@ export function createPharmacy(ctx) {
         syncProductTotal(p);
         syncProductExpiry(p);
 
-        if (p.barcode && !catalog[p.barcode]) catalog[p.barcode] = { name: p.name };
+        const trusted = l.barcode && ctx.barcodes?.find(l.barcode);
+        if (trusted && trusted.name.trim().toLowerCase() !== p.name.trim().toLowerCase())
+          warnings.push(`راجع: الباركود ${l.barcode} مسجل مركزياً باسم «${trusted.name}» وليس «${p.name}».`);
+        learn(l.barcode || p.barcode, p);
       }
 
       if (invoice) {
@@ -2186,6 +2310,7 @@ export function createPharmacy(ctx) {
 
     /* ---- المخزون ---- */
     if (req.method === "GET" && url === "/api/pharmacy/products") {
+      if (products.some(p => !isShort(p.internalBarcode))) writeJson(PRODUCTS, products);
       if (!can("pos", "inventory_view", "inventory_edit")) return deny();
 
       const list = mine();
@@ -2338,8 +2463,8 @@ export function createPharmacy(ctx) {
 
       writeJson(PRODUCTS, products);
 
-      if (barcode && !catalog[barcode]) {
-        catalog[barcode] = { name };
+      if (barcode) {
+        learn(barcode, savedProduct || { name });
         writeJson(CATALOG, catalog);
       }
 
@@ -2364,6 +2489,31 @@ export function createPharmacy(ctx) {
       return true;
     }
 
+    if (req.method === "POST" && url === "/api/pharmacy/products/internal-barcode") {
+      if (!can("inventory_edit")) return deny();
+      const b = await readBody(req);
+      const p = mine().find(x => x.id === String(b.id));
+      if (!p) return bad("المنتج غير موجود.", 404);
+      if (!isShort(p.internalBarcode)) writeJson(PRODUCTS, products); // بيدّي الكود القصير بالترتيب
+      json(res, 200, { code: p.internalBarcode });
+      return true;
+    }
+
+    if (req.method === "POST" && url === "/api/pharmacy/drugs/search") {
+      if (!can("inventory_edit")) return deny();
+      const norm = v => String(v || "").toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
+      const words = norm((await readBody(req)).q).split(/\s+/).filter(Boolean);
+      const results = [];
+      if (words.join("").length >= 2) for (const d of (ctx.getDrugs && ctx.getDrugs()) || []) {
+        const text = norm([d.name, d.arabic, d.brands, d.active, d.barcode, ...(d.barcodes || [])].join(" "));
+        if (!words.every(w => text.includes(w))) continue;
+        results.push({ name: d.name || "", arabic: d.arabic || "", active: d.active || "", barcode: d.barcode || (d.barcodes || [])[0] || "" });
+        if (results.length === 15) break;
+      }
+      json(res, 200, { results });
+      return true;
+    }
+
     if (req.method === "POST" && url === "/api/pharmacy/lookup") {
       if (!can("inventory_edit")) return deny();
 
@@ -2371,13 +2521,35 @@ export function createPharmacy(ctx) {
 
       if (!s.barcode) return bad("الكود فاضي.");
 
-      const own = mine().find(p => hasCode(p, s.barcode)) || null;
+      // التطابق الحرفي أولاً، وبعده تطابق GTIN
+      const own = mine().find(p => codesOf(p).includes(s.barcode)) || mine().find(p => hasCode(p, s.barcode)) || null;
+
+      // الترتيب: أصناف الصيدلية ← القاعدة المركزية ← كتالوج التعلم ← drugs.js
+      const central = ctx.barcodes?.find(s.barcode) || null;
+      const learned = catalog[s.barcode] || catalog[Object.keys(catalog).find(k => gtinKey(k) === gtinKey(s.barcode))] || null;
+      const top = central || learned;
+      const d = own ? null : drugInfo(s.barcode, top?.name);
+      const pick = k => central?.[k] || (!central || central.name === learned?.name ? learned?.[k] : "") || "";
 
       json(res, 200, {
         barcode: s.barcode,
         expiry: s.expiry,
         product: own,
-        catalogName: (catalog[s.barcode] && catalog[s.barcode].name) || ""
+        source: own ? "own" : central ? "central" : learned ? "catalog" : d ? "drugs" : null,
+        verified: !own && !!central?.verified,
+gtinWarning:
+  !own &&
+  !central &&
+  !isInternal(s.barcode) &&
+  !/^2\d{12}$/.test(String(s.barcode || "")) &&
+  looksGtin(s.barcode) &&
+  !validGtin(s.barcode),
+        catalogName: top?.name || d?.name || "",
+        info: {
+          activeIngredient: pick("activeIngredient") || d?.active || "",
+          stripsPerBox: pick("stripsPerBox") || 0, pillsPerStrip: pick("pillsPerStrip") || 0,
+          ...Object.fromEntries(EXTRA_FIELDS.map(k => [k, pick(k)]))
+        }
       });
 
       return true;
@@ -2452,9 +2624,7 @@ export function createPharmacy(ctx) {
           });
         }
 
-        if (d.barcode && !catalog[d.barcode]) {
-          catalog[d.barcode] = { name: d.name };
-        }
+        learn(d.barcode, d);
       }
 
       const wh = myWarehouses().find(w => w.id === String(b.warehouseId)) || defaultWarehouse();
@@ -3131,6 +3301,25 @@ export function createPharmacy(ctx) {
     }
 
     /* ================= مرتجعات واستبدال ================= */
+    if (url === "/api/pharmacy/printers" || url === "/api/pharmacy/print") {
+      if (!can("pos", "inventory_edit")) return deny();
+      if (!sameMachine(req)) return bad("الطباعة المباشرة بتشتغل لما PharmaMap يكون شغال على نفس جهاز الويندوز المتوصل بالطابعات، ومفتوح من http://localhost:3000");
+      let file = "";
+      try {
+        if (url.endsWith("printers")) { json(res, 200, { printers: JSON.parse(await powershell(PS_LIST) || "[]") }); return true; }
+        const b = await readBody(req);
+        const png = Buffer.from(String(b.image || "").replace(/^data:image\/png;base64,/, ""), "base64");
+        const w = Number(b.width), h = Number(b.height), copies = Math.min(Math.max(parseInt(b.copies) || 1, 1), 500);
+        if (!png.length || !(w > 10 && w < 220) || !(h > 5 && h < 3000)) return bad("بيانات الطباعة غير صحيحة.");
+        file = path.join(os.tmpdir(), "pm-" + crypto.randomBytes(8).toString("hex") + ".png");
+        fs.writeFileSync(file, png);
+        await powershell(PS_PRINT, { PM_FILE: file, PM_PRINTER: String(b.printer || ""), PM_W: String(w), PM_H: String(h), PM_COPIES: String(copies) });
+        json(res, 200, { ok: true });
+      } catch (e) { return bad("فشلت الطباعة: " + e.message, 500); }
+      finally { if (file) fs.rmSync(file, { force: true }); }
+      return true;
+    }
+
     if (req.method === "GET" && url === "/api/pharmacy/returns") {
       if (!can("pos", "sales_view")) return deny();
 
@@ -3147,6 +3336,10 @@ export function createPharmacy(ctx) {
       const b = await readBody(req);
       const sale = sales.find(x => x.pharmacyId === pid && x.id === String(b.saleId));
       if (!sale) return bad("الفاتورة غير موجودة.", 404);
+
+      const requestId = String(b.requestId || "").slice(0, 40);
+      const done = requestId && returns.find(r => r.pharmacyId === pid && r.saleId === sale.id && r.requestId === requestId);
+      if (done) { json(res, 200, { ok: true, ret: done, sale }); return true; }
 
       const method = ["cash", "card", "wallet", "instapay", "credit", "exchange"].includes(b.method)
         ? b.method
@@ -3187,8 +3380,17 @@ export function createPharmacy(ctx) {
           amount: amt
         });
 
-        const p = products.find(x => x.id === li.productId && x.pharmacyId === pid);
-        restore.set(li.productId, (restore.get(li.productId) || 0) + q * (li.unitSize || (p ? upbOf(p) : 1)));
+        let p = products.find(x => x.id === li.productId && x.pharmacyId === pid);
+        /* الصنف اتمسح واتضاف تاني: نرجّع الكمية على الصنف الجديد اللي بنفس الاسم */
+        if (!p) {
+          const same = mine().filter(x => x.name.trim().toLowerCase() === String(li.name).trim().toLowerCase());
+          if (same.length === 1) p = same[0];
+        }
+        if (!p && b.restock !== false) {
+          return bad(`${li.name} مش موجود في المنتجات. ضيفه بنفس الاسم (بكمية صفر) وبعدين اعمل المرتجع.`);
+        }
+        const key = p ? p.id : li.productId;
+        restore.set(key, (restore.get(key) || 0) + q * (li.unitSize || (p ? upbOf(p) : 1)));
       }
 
       amount = round2(amount);
@@ -3203,7 +3405,8 @@ export function createPharmacy(ctx) {
         for (const [id, u] of restore) {
           const p = products.find(x => x.id === id && x.pharmacyId === pid);
           if (p) {
-            const wid = sale.warehouseId || defaultWarehouse().id;
+            /* المرتجع يدخل المخزن اللي البيع بيتم منه دلوقتي، عشان يتباع تاني */
+            const wid = defaultWarehouse().id;
             ensureProductWarehouse(p);
             p.warehouseStocks[wid] = intOr(p.warehouseStocks[wid]) + u;
             syncProductTotal(p);
@@ -3220,6 +3423,7 @@ export function createPharmacy(ctx) {
         id: rid8(),
         pharmacyId: pid,
         returnNo: "RET-" + String(n).padStart(6, "0"),
+        requestId,
         saleId: sale.id,
         invoiceNo: sale.invoiceNo,
         items: out,
